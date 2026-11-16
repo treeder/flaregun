@@ -16,97 +16,18 @@ npm install treeder/flaregun
 
 ## D1 Sqlite Database
 
-Flaregun offers a great wrapper around the default D1 interface handles inserting and updating objects, assigning IDs,
+Flaregun offers a great wrapper around the default D1 interface that handles inserting and updating objects, assigning IDs,
 querying nested JSON objects, merge updates, etc.
 
-```js
-import { D1 } from 'flaregun'
+### Define your models
 
-// D1
-let d1 = new D1(env.D1) // just adds some extra functionality to the built in d1 interface, you can still use it just as you normally would too.
+D1 uses [models](https://github.com/treeder/models) to resolve table names and parse fields (dates, booleans, JSON, etc.) into the proper JavaScript types. This uses the same format as [Lit](https://lit.dev) properties, and you can use the same models for automatic [migrations](https://github.com/treeder/migrations), JSON parsing, etc.
 
-// then you can use the new functions
-// insert new data
-let user = { name: 'Jimbo', email: 'x@y.com' }
-await d1.insert('users', user)
-
-user.name = 'Jim Bean'
-// update a row
-await d1.update('users', user.id, user)
-
-// get object
-user = d1.get('users', user.id)
-
-// querying (`all`, or `query` alias)
-// simple equality queries
-let users = await d1.all('users', {
-  where: { email: 'x@y.com' },
-})
-
-// more complex queries
-let users = await d1.all('users', {
-  where: [
-    ['orgId', '=', orgId],
-    ['createdAt', '>', new Date(Date.now() - 48 * 60 * 60 * 1000)],
-  ],
-  order: ['createdAt', 'asc'],
-  limit: 100,
-})
-
-// multiple order clauses
-let users = await d1.all('users', {
-  order: [
-    ['lastName', 'asc'],
-    ['firstName', 'asc'],
-  ],
-})
-
-// OR queries
-let where = []
-where.push([['showAt', '<=', now], 'OR', ['showAt', 'IS', null]])
-let users = await d1.all('users', {
-  where,
-})
-
-// querying JSON data using path notation
-let users = await d1.all('users', {
-  where: [['data.awesome', '=', true]],
-})
-
-// join queries
-let users = await d1.all('users', {
-  where: [['createdAt', '>', new Date(Date.now() - 48 * 60 * 60 * 1000)]],
-  join: [
-    {
-      type: 'INNER',
-      table: OrgUser,
-      on: ['id', '=', 'userId'],
-      where: {
-        // this is the same as regular where, but applies to this table
-        status: 'active',
-      },
-    },
-  ],
-  order: ['createdAt', 'asc'],
-  limit: 100,
-})
-
-// counts
-let userCount = await d1.count('users', {
-  where: { orgId },
-})
-```
-
-### Using models for field parsing
-
-Recommended: D1 supports using [models](https://github.com/treeder/models) to parse fields into the proper object types. This is the same format as for [Lit](https://lit.dev) properties AND you can use the
-same models for automatic [migrations](https://github.com/treeder/migrations), JSON parsing, etc.
-
-First, define your models with JavaScript types or custom parsers (see [models](https://github.com/treeder/models) for more info).
+First, define your models with JavaScript types or custom parsers (see [models](https://github.com/treeder/models) for more info):
 
 ```js
 export class User {
-  static table = 'users'
+  // Table name defaults to 'users' (pluralized camelCase of the class name); set `static table = '...'` to override
   static properties = {
     id: {
       type: String,
@@ -131,13 +52,110 @@ export class User {
 }
 ```
 
-Then use it like this:
+### Usage
+
+Pass the model class (e.g. `User`) to all D1 methods instead of a string table name:
 
 ```js
-let users = await d1.get(User, userId)
+import { D1 } from 'flaregun'
+import { User, OrgUser } from './models/user.js'
+
+// D1
+let d1 = new D1(env.D1) // just adds some extra functionality to the built in d1 interface, you can still use it just as you normally would too.
+
+// then you can use the new functions
+// insert new data
+let user = {
+  name: 'Jimbo',
+  email: 'x@y.com',
+  data: { role: 'admin', tempFlag: true, settings: { theme: 'dark', notifications: true } },
+}
+await d1.insert(User, user)
+
+// partial updates — only pass the fields you want to change (no need to fetch first)
+await d1.update(User, user.id, { name: 'Jim Bean' })
+
+// JSON fields are automatically merged in SQLite using `json_patch` (RFC 7396),
+// so you can update or add nested properties without fetching and merging manually:
+// preserves `data.role`, `data.tempFlag`, and `data.settings.notifications`!
+await d1.update(User, user.id, {
+  data: {
+    awesome: true,
+    settings: { theme: 'light' },
+  },
+})
+
+// set a JSON property to `null` to delete that key from the JSON object (per RFC 7396)
+await d1.update(User, user.id, {
+  data: { tempFlag: null },
+})
+
+// get object
+user = await d1.get(User, user.id)
+
+// querying (`all`, or `query` alias)
+// simple equality queries
+let users = await d1.all(User, {
+  where: { email: 'x@y.com' },
+})
+
+// more complex queries
+let users = await d1.all(User, {
+  where: [
+    ['orgId', '=', orgId],
+    ['createdAt', '>', new Date(Date.now() - 48 * 60 * 60 * 1000)],
+  ],
+  order: ['createdAt', 'asc'],
+  limit: 100,
+})
+
+// multiple order clauses
+let users = await d1.all(User, {
+  order: [
+    ['lastName', 'asc'],
+    ['firstName', 'asc'],
+  ],
+})
+
+// OR queries
+let where = []
+where.push([['showAt', '<=', now], 'OR', ['showAt', 'IS', null]])
+let users = await d1.all(User, {
+  where,
+})
+
+// querying JSON data using path notation
+let users = await d1.all(User, {
+  where: [['data.awesome', '=', true]],
+})
+
+// join queries
+let users = await d1.all(User, {
+  where: [['createdAt', '>', new Date(Date.now() - 48 * 60 * 60 * 1000)]],
+  join: [
+    {
+      type: 'INNER',
+      table: OrgUser,
+      on: ['id', '=', 'userId'],
+      where: {
+        // this is the same as regular where, but applies to this table
+        status: 'active',
+      },
+    },
+  ],
+  order: ['createdAt', 'asc'],
+  limit: 100,
+})
+
+// counts
+let userCount = await d1.count(User, {
+  where: { orgId },
+})
 ```
 
-This will parse the dates, booleans, JSON, etc into the proper types.
+### Partial Updates & JSON Merge (`json_patch`)
+
+`d1.update(Model, id, patch)` only updates the columns you pass, and any plain object column (like `data`) is merged atomically in SQLite using `json_patch(COALESCE(field, '{}'), ?)` ([RFC 7396](https://datatracker.ietf.org/doc/html/rfc7396)). You can update one or two top-level or nested JSON fields directly without fetching the row first and merging in JavaScript (avoiding extra round-trips and read-modify-write race conditions). Setting a JSON key to `null` removes that key from the stored JSON object.
 
 ## KV
 

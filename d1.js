@@ -103,7 +103,7 @@ export class D1 {
 
   /**
    * Get a single record by id.
-   * @param {*} table
+   * @param {Function|Object|string} table Model class (preferred) or string table name.
    * @param {*} id
    * @param {*} q
    * @returns
@@ -125,7 +125,7 @@ export class D1 {
 
   /**
    * Delete a single record by id.
-   * @param {*} table
+   * @param {Function|Object|string} table Model class (preferred) or string table name.
    * @param {*} id
    * @returns
    */
@@ -141,7 +141,7 @@ export class D1 {
   /**
    * Retrieve all matching records. See README for example.
    *
-   * @param {*} table
+   * @param {Function|Object|string} table Model class (preferred) or string table name.
    * @param {*} q
    * @returns
    */
@@ -161,7 +161,7 @@ export class D1 {
   /**
    * Query for data (alias for `all`). See README for example.
    *
-   * @param {*} table
+   * @param {Function|Object|string} table Model class (preferred) or string table name.
    * @param {*} q
    * @returns
    */
@@ -698,7 +698,7 @@ export class D1 {
   /**
    * Prepare insert a new record.
    *
-   * @param {*} table
+   * @param {Function|Object|string} table Model class (preferred) or string table name.
    * @param {*} obj the object to store.
    * @param {*} opts
    * @returns
@@ -711,7 +711,7 @@ export class D1 {
   /**
    * Insert a new record.
    *
-   * @param {*} table
+   * @param {Function|Object|string} table Model class (preferred) or string table name.
    * @param {*} obj the object to store.
    * @param {*} opts
    * @returns
@@ -773,7 +773,7 @@ export class D1 {
    *
    * This will merge all data according to [rfc7396](https://datatracker.ietf.org/doc/html/rfc7396)
    *
-   * @param {*} table
+   * @param {Function|Object|string} table Model class (preferred) or string table name.
    * @param {*} id
    * @param {*} obj
    * @param {*} opts
@@ -789,7 +789,7 @@ export class D1 {
    *
    * This will merge all data according to [rfc7396](https://datatracker.ietf.org/doc/html/rfc7396)
    *
-   * @param {*} table
+   * @param {Function|Object|string} table Model class (preferred) or string table name.
    * @param {*} id
    * @param {*} obj
    * @param {*} opts
