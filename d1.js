@@ -824,7 +824,15 @@ export class D1 {
     if (t == 'undefined') return null
     if (t == 'boolean') return v ? 1 : 0
     if (t === 'bigint') return v.toString()
-    if (t == 'object') return JSON.stringify(v)
+    if (t == 'object') {
+      if (typeof v.toJSON === 'function') {
+        const jsonVal = v.toJSON()
+        if (jsonVal == null || typeof jsonVal !== 'object') {
+          return this.toValue(jsonVal)
+        }
+      }
+      return JSON.stringify(v)
+    }
     return v
   }
 
@@ -840,7 +848,12 @@ export class D1 {
     if (typeof v == 'boolean') return false
     if (typeof v == 'number') return false
     if (typeof v == 'bigint') return false
-    return typeof v === 'object' && v !== null && !Array.isArray(v)
+    if (typeof v !== 'object' || Array.isArray(v)) return false
+    if (typeof v.toJSON === 'function') {
+      const jsonVal = v.toJSON()
+      if (jsonVal == null || typeof jsonVal !== 'object' || Array.isArray(jsonVal)) return false
+    }
+    return true
   }
 
   toFields(fields, values, opts) {
