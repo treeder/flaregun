@@ -1,0 +1,317 @@
+import { describe, it, expect, vi, afterEach, afterAll } from 'vitest'
+import { createWorker } from '../worker.js'
+
+const originalRedirect = Response.redirect
+
+describe('worker middleware and routing', () => {
+  const mockCtx = { waitUntil: () => {} }
+  const mockEnv = { ASSETS: { fetch: async () => new Response('ASSETS fallback', { status: 404 }) } }
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+  })
+
+  afterAll(() => {
+    Response.redirect = originalRedirect
+  })
+
+  function createRoutingWorker(log) {
+    const modules = {
+      // Root middleware
+      './functions/_middleware.js': async () => ({
+        onRequest: async (c) => {
+          log.push(`root: params=${JSON.stringify(c.params)}`)
+          c.data.root = true
+          return c.next()
+        },
+      }),
+
+      // Static subdirectory middleware
+      './functions/api/_middleware.js': async () => ({
+        onRequest: async (c) => {
+          log.push(`api: params=${JSON.stringify(c.params)}`)
+          c.data.api = true
+          return c.next()
+        },
+      }),
+
+      // Parameterized subdirectory middleware
+      './functions/users/[id]/_middleware.js': async () => ({
+        onRequest: async (c) => {
+          log.push(`users_id: params=${JSON.stringify(c.params)}`)
+          c.data.userId = c.params.id
+          return c.next()
+        },
+      }),
+
+      // Endpoint under parameterized subdirectory
+      './functions/users/[id]/profile.js': async () => ({
+        onRequest: async (c) => {
+          return new Response(
+            JSON.stringify({
+              data: c.data,
+              params: c.params,
+            }),
+            {
+              headers: { 'Content-Type': 'application/json' },
+            },
+          )
+        },
+      }),
+
+      // Catch-all subdirectory middleware
+      './functions/docs/[[slug]]/_middleware.js': async () => ({
+        onRequest: async (c) => {
+          log.push(`docs_slug: params=${JSON.stringify(c.params)}`)
+          return c.next()
+        },
+      }),
+
+      // Endpoint under catch-all subdirectory
+      './functions/docs/[[slug]]/index.js': async () => ({
+        onRequest: async () => {
+          return new Response('docs page')
+        },
+      }),
+
+      // Multi-parameter nested middleware
+      './functions/orgs/[orgId]/projects/[projectId]/_middleware.js': async () => ({
+        onRequest: async (c) => {
+          log.push(`org_project_mw: params=${JSON.stringify(c.params)}`)
+          return c.next()
+        },
+      }),
+
+      // Multi-parameter endpoint
+      './functions/orgs/[orgId]/projects/[projectId]/index.js': async () => ({
+        onRequest: async (c) => {
+          return new Response(JSON.stringify(c.params), {
+            headers: { 'Content-Type': 'application/json' },
+          })
+        },
+      }),
+    }
+
+    return createWorker({ modules })
+  }
+
+  it('runs root and parameterized subdirectory middleware for /users/:id/profile', async () => {
+    const log = []
+    const worker = createRoutingWorker(log)
+
+    const req = new Request('http://localhost/users/42/profile')
+    const res = await worker.fetch(req, mockEnv, mockCtx)
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(log).toEqual(['root: params={"id":"42"}', 'users_id: params={"id":"42"}'])
+    expect(body.data.root).toBe(true)
+    expect(body.data.userId).toBe('42')
+    expect(body.params.id).toBe('42')
+  })
+
+  it('runs root and static subdirectory middleware for /api/users', async () => {
+    const log = []
+    const worker = createRoutingWorker(log)
+
+    const req = new Request('http://localhost/api/users')
+    const res = await worker.fetch(req, mockEnv, mockCtx)
+
+    expect(res.status).toBe(404)
+    expect(log).toEqual(['root: params={}', 'api: params={}'])
+  })
+
+  it('runs root and catch-all subdirectory middleware for /docs/guides/intro', async () => {
+    const log = []
+    const worker = createRoutingWorker(log)
+
+    const req = new Request('http://localhost/docs/guides/intro')
+    const res = await worker.fetch(req, mockEnv, mockCtx)
+    const text = await res.text()
+
+    expect(res.status).toBe(200)
+    expect(text).toBe('docs page')
+    expect(log).toEqual(['root: params={"slug":["guides","intro"]}', 'docs_slug: params={"slug":["guides","intro"]}'])
+  })
+
+  it('runs root and multi-parameter nested middleware for /orgs/:orgId/projects/:projectId', async () => {
+    const log = []
+    const worker = createRoutingWorker(log)
+
+    const req = new Request('http://localhost/orgs/acme/projects/proj-101')
+    const res = await worker.fetch(req, mockEnv, mockCtx)
+    const body = await res.json()
+
+    expect(res.status).toBe(200)
+    expect(body).toEqual({ orgId: 'acme', projectId: 'proj-101' })
+    expect(log).toEqual([
+      'root: params={"orgId":"acme","projectId":"proj-101"}',
+      'org_project_mw: params={"orgId":"acme","projectId":"proj-101"}',
+    ])
+  })
+
+  describe('error logging', () => {
+    function createErrorWorker() {
+      return createWorker({
+        modules: {
+          './functions/_middleware.js': async () => ({
+            onRequest: async (c) => {
+              try {
+                return await c.next()
+              } catch (err) {
+                return new Response(err.message, { status: err.status || 500 })
+              }
+            },
+          }),
+          './functions/test-401.js': async () => ({
+            onRequest: async () => {
+              const err = new Error('Unauthorized')
+              err.status = 401
+              throw err
+            },
+          }),
+          './functions/test-500.js': async () => ({
+            onRequest: async () => {
+              const err = new Error('Database crash')
+              err.status = 500
+              throw err
+            },
+          }),
+        },
+      })
+    }
+
+    it('does not log client errors (400-499) to console.error', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const errorWorker = createErrorWorker()
+
+      const res = await errorWorker.fetch(new Request('http://localhost/test-401'), mockEnv, mockCtx)
+      expect(res.status).toBe(401)
+      expect(errorSpy).not.toHaveBeenCalled()
+    })
+
+    it('logs server errors (>= 500) to console.error', async () => {
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+      const errorWorker = createErrorWorker()
+
+      const res = await errorWorker.fetch(new Request('http://localhost/test-500'), mockEnv, mockCtx)
+      expect(res.status).toBe(500)
+      expect(errorSpy).toHaveBeenCalledTimes(1)
+    })
+  })
+
+  it('exposes ctx and ctx.exports on c in fetch, queue, and scheduled', async () => {
+    const mockExports = { Sandbox: { idFromName: () => 'do-id' } }
+    const ctxWithExports = {
+      exports: mockExports,
+      waitUntil: () => {},
+      passThroughOnException: () => {},
+    }
+    let queueCtxCaptured = null
+    let scheduledCtxCaptured = null
+    const exportsWorker = createWorker({
+      modules: {
+        './functions/exports-check.js': async () => ({
+          onRequest: async (c) => {
+            return new Response(
+              JSON.stringify({
+                hasCtx: c.ctx === ctxWithExports,
+                hasExports: c.exports === mockExports,
+                hasSandbox: typeof c.exports?.Sandbox?.idFromName === 'function',
+              }),
+              { headers: { 'Content-Type': 'application/json' } },
+            )
+          },
+        }),
+        './functions/queue.js': async () => ({
+          queue: async (c) => {
+            queueCtxCaptured = c
+          },
+        }),
+        './functions/scheduled.js': async () => ({
+          scheduled: async (c) => {
+            scheduledCtxCaptured = c
+          },
+        }),
+      },
+    })
+
+    const resExports = await exportsWorker.fetch(new Request('http://localhost/exports-check'), mockEnv, ctxWithExports)
+    const exportsBody = await resExports.json()
+    expect(exportsBody).toEqual({
+      hasCtx: true,
+      hasExports: true,
+      hasSandbox: true,
+    })
+
+    await exportsWorker.queue({ messages: [] }, mockEnv, ctxWithExports)
+    expect(queueCtxCaptured?.ctx).toBe(ctxWithExports)
+    expect(queueCtxCaptured?.exports).toBe(mockExports)
+
+    await exportsWorker.scheduled({ cron: '* * * * *' }, mockEnv, ctxWithExports)
+    expect(scheduledCtxCaptured?.ctx).toBe(ctxWithExports)
+    expect(scheduledCtxCaptured?.exports).toBe(mockExports)
+  })
+
+  it('returns 404 for vulnerability scan probes without invoking middleware or ASSETS.fetch', async () => {
+    let assetsCalls = 0
+    let mwCalls = 0
+    const scanWorker = createWorker({
+      modules: {
+        './functions/_middleware.js': async () => ({
+          onRequest: async (c) => {
+            mwCalls++
+            return c.next()
+          },
+        }),
+      },
+    })
+    const scanEnv = {
+      ASSETS: {
+        fetch: async () => {
+          assetsCalls++
+          return new Response('asset', { status: 200 })
+        },
+      },
+    }
+
+    for (const probe of ['/.git/HEAD', '/main/.env', '/wp-admin/install.php', '/phpinfo.php', '/_profiler/phpinfo']) {
+      const res = await scanWorker.fetch(new Request(`http://localhost${probe}`), scanEnv, mockCtx)
+      expect(res.status, `Expected 404 for ${probe}`).toBe(404)
+    }
+    expect(mwCalls).toBe(0)
+    expect(assetsCalls).toBe(0)
+  })
+
+  it('propagates middleware mutations to c.env through c.next(), and explicit nextEnv takes precedence', async () => {
+    const envWorker = createWorker({
+      modules: {
+        './functions/_middleware.js': async () => ({
+          onRequest: async (c) => {
+            c.env = { ...c.env, mutated: 'from-root-mw' }
+            return c.next()
+          },
+        }),
+        './functions/override/_middleware.js': async () => ({
+          onRequest: async (c) => {
+            c.env = { ...c.env, mutated: 'ignored-because-explicit-nextEnv' }
+            return c.next(c.request, { ...c.env, mutated: 'from-explicit-nextEnv' })
+          },
+        }),
+        './functions/propagated.js': async () => ({
+          onRequest: async (c) => new Response(JSON.stringify({ mutated: c.env.mutated, base: c.env.base })),
+        }),
+        './functions/override/index.js': async () => ({
+          onRequest: async (c) => new Response(JSON.stringify({ mutated: c.env.mutated, base: c.env.base })),
+        }),
+      },
+    })
+
+    const baseEnv = { ...mockEnv, base: 'initial' }
+    const resPropagated = await envWorker.fetch(new Request('http://localhost/propagated'), baseEnv, mockCtx)
+    expect(await resPropagated.json()).toEqual({ mutated: 'from-root-mw', base: 'initial' })
+
+    const resOverride = await envWorker.fetch(new Request('http://localhost/override'), baseEnv, mockCtx)
+    expect(await resOverride.json()).toEqual({ mutated: 'from-explicit-nextEnv', base: 'initial' })
+  })
+})
