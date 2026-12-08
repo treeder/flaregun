@@ -62,6 +62,8 @@ import { User, OrgUser } from './models/user.js'
 
 // D1
 let d1 = new D1(env.D1) // just adds some extra functionality to the built in d1 interface, you can still use it just as you normally would too.
+// Optional retry config (defaults to retries: 3 on transient errors; pass retries: 0 to disable)
+// let d1 = new D1(env.D1, { retries: 5, maxElapsedMs: 8000 })
 
 // then you can use the new functions
 // insert new data
@@ -187,6 +189,9 @@ let list = await kv.list({ prefix: 'user:' })
 
 // Clear all keys
 await kv.clear()
+
+// Transient-error retries are enabled by default (retries: 3; pass { retries: 0 } to disable)
+let customKv = new KV(env.KV, { retries: 5, baseDelayMs: 15, maxElapsedMs: 8000 })
 ```
 
 ### Scoped Storage (Namespacing)
@@ -212,6 +217,35 @@ await userStorage.clear()
 // Chaining scopes is also supported:
 const tenantStorage = kv.scope('tenantA')
 const scopedUserStorage = tenantStorage.scope(`user:${user.id}`) // prefix: 'tenantA:user:123:'
+```
+
+## R2
+
+A lightweight wrapper around Cloudflare's R2 bucket binding (`get`, `head`, `put`, `delete`, `list`, `createMultipartUpload`, `resumeMultipartUpload`) with automatic transient-error retries (`retries: 3` by default; pass `{ retries: 0 }` to disable):
+
+```js
+import { R2 } from 'flaregun'
+
+// Retries transient R2 errors (e.g. Cloudflare R2 internal error (10001)) up to 3 times by default
+let r2 = new R2(env.R2)
+
+// Customize or disable retries (pass retries: 0 to disable)
+let customR2 = new R2(env.R2, { retries: 5, baseDelayMs: 15, maxElapsedMs: 8000 })
+
+await r2.put('uploads/logo.png', bytes, { httpMetadata: { contentType: 'image/png' } })
+const obj = await r2.get('uploads/logo.png')
+```
+
+> Note: `ReadableStream` values passed to `KV.put` or `R2.put` are never retried because streams cannot be safely re-read after consumption.
+
+## Recommended Context Convention (`c.data`)
+
+Initialize wrapped bindings once in your request setup middleware and read them from `c.data` everywhere instead of mutating `c.env`:
+
+```js
+c.data.d1 = new D1(c.env.D1)
+c.data.kv = new KV(c.env.KV)
+c.data.r2 = new R2(c.env.R2)
 ```
 
 ## Error Handler
@@ -253,7 +287,7 @@ const errorHandler = new ErrorHandler({
 
 Change the body function to change the format expected by the webhook service you are using.
 
-To prevent duplicate errors, ensure you have a key/value store binding at `env.KV`.
+To prevent duplicate errors, ensure you have a key/value store bound at `c.data.kv` or `c.env.KV`.
 
 ## Scheduler
 

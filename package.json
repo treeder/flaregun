@@ -1,7 +1,7 @@
 {
   "name": "flaregun",
   "type": "module",
-  "version": "7.0.5",
+  "version": "8.0.0",
   "description": "JavaScript utils for Cloudflare Workers.",
   "main": "index.js",
   "scripts": {
@@ -23,6 +23,8 @@
     "index.js",
     "kv.js",
     "logger.js",
+    "r2.js",
+    "retry.js",
     "scheduler.js",
     "utils.js",
     "worker.js"

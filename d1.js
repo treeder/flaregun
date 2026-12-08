@@ -1,5 +1,6 @@
 import { parseModel } from 'models'
 import { nanoid } from 'nanoid'
+import { DEFAULT_RETRIES, isRetryableD1Error, normalizeRetryOptions, withRetry } from './retry.js'
 
 // This prevents TypeError: Do not know how to serialize a BigInt
 // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt#use_within_json
@@ -32,19 +33,6 @@ const ALLOWED_OPS = new Set([
   'is not null',
 ])
 
-const RETRYABLE_D1_PATTERNS = [
-  'network connection lost',
-  'storage caused object to be reset',
-  'reset because its code was updated',
-  'd1_error: internal error',
-  'd1 db is overloaded',
-  'requests queued for too long',
-  'too many requests queued',
-  'cannot resolve d1 db due to transient issue',
-  'cannot resolve durable object due to transient issue',
-  'replica disconnected from primary',
-]
-
 export class D1 {
   /**
    * Pass in a sqlite or D1 instance,
@@ -54,10 +42,21 @@ export class D1 {
    * ```
    *
    * @param {*} db a cloudflare d1 binding (ie: env.D1)
+   * @param {object} [options]
+   * @param {number} [options.retries=3] number of retries on transient D1 errors (default: 3)
+   * @param {number} [options.baseDelayMs=15] base backoff delay in ms
+   * @param {number} [options.maxDelayMs=1000] maximum backoff delay in ms
+   * @param {number} [options.maxElapsedMs=0] optional total retry time budget in ms
+   * @param {(err: any, attempt: number) => boolean} [options.shouldRetry] custom retry predicate
+   * @param {boolean} [options.debug=false] log queries and retry attempts
    */
-  constructor(db) {
+  constructor(db, options = {}) {
     this.db = db
-    this.debug = false
+    this.retryOptions = normalizeRetryOptions(options, {
+      retries: DEFAULT_RETRIES,
+      shouldRetry: isRetryableD1Error,
+    })
+    this.debug = this.retryOptions.debug
   }
 
   prepare(s) {
@@ -65,28 +64,21 @@ export class D1 {
   }
 
   async retry(fn) {
-    let attempt = 1
-    while (true) {
-      try {
-        return await fn()
-      } catch (err) {
-        if (this.shouldRetry(err, attempt)) {
-          if (this.debug) console.log(`Retrying D1 operation, attempt ${attempt}: ${err.message}`)
-          // Exponential backoff with jitter
-          const delay = Math.min(1000, Math.pow(2, attempt) * 15) + Math.random() * 15
-          await new Promise((r) => setTimeout(r, delay))
-          attempt++
-          continue
-        }
-        throw err
-      }
+    if (this.retryOptions.retries <= 0) {
+      return await fn()
     }
+    return await withRetry(fn, {
+      ...this.retryOptions,
+      debug: this.debug,
+      shouldRetry: (err, attempt) => this.shouldRetry(err, attempt),
+      label: 'D1 operation',
+    })
   }
 
   shouldRetry(err, attempt) {
-    if (attempt > 5 || !err) return false
-    const errMsg = String(err?.message || err).toLowerCase()
-    return RETRYABLE_D1_PATTERNS.some((pattern) => errMsg.includes(pattern))
+    if (attempt > this.retryOptions.retries || !err) return false
+    const predicate = this.retryOptions.shouldRetry || isRetryableD1Error
+    return predicate(err, attempt)
   }
 
   /**

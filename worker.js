@@ -277,7 +277,7 @@ export function createWorker(options = {}) {
             waitUntil: ctx.waitUntil.bind(ctx),
             passThroughOnException: () => ctx.passThroughOnException(),
             next: (nextReq, nextEnv) =>
-              runTask(taskIdx, handlerIdx + 1, currentHandlers, nextReq || req, nextEnv || environment),
+              runTask(taskIdx, handlerIdx + 1, currentHandlers, nextReq || req, nextEnv || context.env),
           }
           return await handler(context)
         }
