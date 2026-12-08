@@ -267,7 +267,7 @@ describe('R2 wrapper & retry options', () => {
       async put(key, value) {
         return { key, size: value.length }
       },
-      async delete() {},
+      delete: vi.fn(async () => {}),
       async list() {
         return { objects: [], truncated: false }
       },
@@ -291,6 +291,11 @@ describe('R2 wrapper & retry options', () => {
     expect(await r2.get('ok')).toEqual({ key: 'ok', body: 'data' })
     expect(await r2.head('ok')).toEqual({ key: 'ok', size: 4 })
     expect(await r2.put('ok', 'abcd')).toEqual({ key: 'ok', size: 4 })
+    await r2.delete('ok')
+    await r2.delete(['a', 'b'])
+    expect(mockR2.delete).toHaveBeenCalledTimes(2)
+    expect(mockR2.delete).toHaveBeenNthCalledWith(1, 'ok')
+    expect(mockR2.delete).toHaveBeenNthCalledWith(2, ['a', 'b'])
     expect(await r2.list()).toEqual({ objects: [], truncated: false })
     expect(r2.createMultipartUpload('big')).toEqual({ key: 'big', uploadId: 'up1' })
     expect(r2.resumeMultipartUpload('big', 'up1')).toEqual({ key: 'big', uploadId: 'up1' })
