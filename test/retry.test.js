@@ -40,15 +40,30 @@ describe('retry helpers (retry.js)', () => {
     expect(isRetryableD1Error(new Error('SQLITE_CONSTRAINT: UNIQUE constraint failed'))).toBe(false)
   })
 
-  it('does not retry by default in withRetry and respects retries and maxElapsedMs when enabled', async () => {
-    let calls = 0
+  it('defaults to 3 retries in withRetry, supports disabling via retries: 0, and respects maxElapsedMs', async () => {
+    let defaultCalls = 0
     await expect(
-      withRetry(async () => {
-        calls++
-        throw new Error('transient')
-      }),
+      withRetry(
+        async () => {
+          defaultCalls++
+          throw new Error('transient')
+        },
+        { baseDelayMs: 1, maxDelayMs: 5 },
+      ),
     ).rejects.toThrow('transient')
-    expect(calls).toBe(1)
+    expect(defaultCalls).toBe(4)
+
+    let disabledCalls = 0
+    await expect(
+      withRetry(
+        async () => {
+          disabledCalls++
+          throw new Error('transient')
+        },
+        { retries: 0 },
+      ),
+    ).rejects.toThrow('transient')
+    expect(disabledCalls).toBe(1)
 
     let retryCalls = 0
     const val = await withRetry(
@@ -120,17 +135,35 @@ describe('retry helpers (retry.js)', () => {
 })
 
 describe('KV retry options', () => {
-  it('defaults to no retries (exact legacy behavior)', async () => {
-    let putCalls = 0
-    const kv = new KV({
-      async put() {
-        putCalls++
-        throw new Error('Worker exceeded memory limit.')
+  it('defaults to 3 retries on transient errors and allows disabling via { retries: 0 }', async () => {
+    let defaultPutCalls = 0
+    const kv = new KV(
+      {
+        async put() {
+          defaultPutCalls++
+          if (defaultPutCalls < 4) throw new Error('Worker exceeded memory limit.')
+        },
       },
-    })
+      { baseDelayMs: 1, maxDelayMs: 5 },
+    )
 
-    await expect(kv.put('k', 'v')).rejects.toThrow('Worker exceeded memory limit.')
-    expect(putCalls).toBe(1)
+    expect(kv.retryOptions.retries).toBe(3)
+    await kv.put('k', 'v')
+    expect(defaultPutCalls).toBe(4)
+
+    let disabledPutCalls = 0
+    const noRetryKv = new KV(
+      {
+        async put() {
+          disabledPutCalls++
+          throw new Error('Worker exceeded memory limit.')
+        },
+      },
+      { retries: 0 },
+    )
+
+    await expect(noRetryKv.put('k', 'v')).rejects.toThrow('Worker exceeded memory limit.')
+    expect(disabledPutCalls).toBe(1)
   })
 
   it('retries transient errors when retries > 0, preserves options across scope(), and skips ReadableStream put', async () => {
@@ -212,12 +245,20 @@ describe('KV retry options', () => {
 })
 
 describe('R2 wrapper & retry options', () => {
-  it('defaults to no retries and delegates all bucket methods', async () => {
+  it('defaults to 3 retries, allows disabling via { retries: 0 }, and delegates all bucket methods', async () => {
     let getCalls = 0
+    let failDefaultCalls = 0
     const mockR2 = {
       async get(key) {
-        getCalls++
-        if (key === 'fail') throw new Error('We encountered an internal error. Please try again. (10001)')
+        if (key === 'fail') {
+          getCalls++
+          throw new Error('We encountered an internal error. Please try again. (10001)')
+        }
+        if (key === 'flaky') {
+          failDefaultCalls++
+          if (failDefaultCalls < 4) throw new Error('We encountered an internal error. Please try again. (10001)')
+          return { key, body: 'recovered' }
+        }
         return { key, body: 'data' }
       },
       async head(key) {
@@ -238,8 +279,13 @@ describe('R2 wrapper & retry options', () => {
       },
     }
 
-    const r2 = new R2(mockR2)
-    await expect(r2.get('fail')).rejects.toThrow('10001')
+    const r2 = new R2(mockR2, { baseDelayMs: 1, maxDelayMs: 5 })
+    expect(r2.retryOptions.retries).toBe(3)
+    expect(await r2.get('flaky')).toEqual({ key: 'flaky', body: 'recovered' })
+    expect(failDefaultCalls).toBe(4)
+
+    const noRetryR2 = new R2(mockR2, { retries: 0 })
+    await expect(noRetryR2.get('fail')).rejects.toThrow('10001')
     expect(getCalls).toBe(1)
 
     expect(await r2.get('ok')).toEqual({ key: 'ok', body: 'data' })
@@ -296,7 +342,23 @@ describe('R2 wrapper & retry options', () => {
 })
 
 describe('D1 configurable retries & ErrorHandler c.data.kv preference', () => {
-  it('allows disabling D1 retries via { retries: 0 }', async () => {
+  it('defaults D1 to 3 retries and allows disabling via { retries: 0 }', async () => {
+    let defaultAttempts = 0
+    const flakyDb = {
+      prepare: () => ({
+        bind: () => ({
+          first: async () => {
+            defaultAttempts++
+            throw new Error('D1_ERROR: internal error; reference = xyz')
+          },
+        }),
+      }),
+    }
+    const defaultD1 = new D1(flakyDb, { baseDelayMs: 1, maxDelayMs: 5 })
+    expect(defaultD1.retryOptions.retries).toBe(3)
+    await expect(defaultD1.get('users', 'u1')).rejects.toThrow('D1_ERROR: internal error')
+    expect(defaultAttempts).toBe(4)
+
     let attempts = 0
     const mockDb = {
       prepare: () => ({

@@ -8,7 +8,7 @@ The `D1` class wraps the native Cloudflare D1 Database binding to add advanced o
 
 ### Instantiation
 - Instantiate with `new D1(env.D1, options)` or retrieve from context if pre-initialized (e.g. `c.data.d1`).
-- Retry options: `retries` (default `5`), `baseDelayMs` (default `15`), `maxDelayMs` (default `1000`), `maxElapsedMs` (default `0` / unlimited), `shouldRetry`, and `debug`.
+- Retry options: `retries` (default `3`, pass `{ retries: 0 }` to disable), `baseDelayMs` (default `15`), `maxDelayMs` (default `1000`), `maxElapsedMs` (default `0` / unlimited), `shouldRetry`, and `debug`.
 - You can enable debugging by setting `d1.debug = true` or passing `{ debug: true }`.
 
 ### Models and Table Names
@@ -81,7 +81,7 @@ The `all` / `query` methods accept a query options object `q` with the following
 A wrapper around the Cloudflare KV binding that simplifies reading and writing JSON objects.
 
 - **Instantiation**: Instantiate with `new KV(env.KV, options)` or retrieve from context (e.g. `c.data.kv`).
-- **Retry Options**: Retries are **disabled by default** (`retries: 0`). Opt in with `new KV(env.KV, { retries: 3 })` (supports `retries`, `baseDelayMs`, `maxDelayMs`, `maxElapsedMs`, `shouldRetry`, `debug`; inherited by `kv.scope(...)`; `ReadableStream` `put` bodies are never retried).
+- **Retry Options**: Retries transient Cloudflare KV errors by default (`retries: 3`; pass `{ retries: 0 }` or `{ retry: false }` to disable). Supports `retries`, `baseDelayMs`, `maxDelayMs`, `maxElapsedMs`, `shouldRetry`, `debug`; inherited by `kv.scope(...)`; `ReadableStream` `put` bodies are never retried.
 - **JSON Storage**:
   - Store objects: `await kv.putJSON(key, { foo: 'bar' })`.
   - Retrieve objects: `const data = await kv.getJSON(key)`. (Automatically returns `null` or parsed JSON).
@@ -96,10 +96,10 @@ A wrapper around the Cloudflare KV binding that simplifies reading and writing J
 
 ## R2 Wrapper (`flaregun/r2.js`)
 
-A lightweight wrapper around Cloudflare's R2 bucket binding with optional transient-error retries.
+A lightweight wrapper around Cloudflare's R2 bucket binding with automatic transient-error retries.
 
 - **Instantiation**: Instantiate with `new R2(env.R2, options)` or retrieve from context (e.g. `c.data.r2`).
-- **Retry Options**: Retries are **disabled by default** (`retries: 0`). Opt in with `new R2(env.R2, { retries: 3 })` to retry transient Cloudflare R2 errors (e.g., error `10001`, `5xx`, network resets). `ReadableStream` `put` bodies are passed through without retry.
+- **Retry Options**: Retries transient Cloudflare R2 errors by default (`retries: 3`, e.g., error `(10001)`, `5xx`, network resets; pass `{ retries: 0 }` or `{ retry: false }` to disable). `ReadableStream` `put` bodies are passed through without retry.
 - **Methods**: `get`, `head`, `put`, `delete`, `list`, `createMultipartUpload`, and `resumeMultipartUpload`.
 
 ---

@@ -1,3 +1,4 @@
+export const DEFAULT_RETRIES = 3
 export const DEFAULT_RETRY_BASE_DELAY_MS = 15
 export const DEFAULT_RETRY_MAX_DELAY_MS = 1000
 
@@ -125,7 +126,7 @@ export function normalizeRetryOptions(options = {}, defaults = {}) {
   } else if (defaults.retries !== undefined) {
     rawRetries = defaults.retries
   } else {
-    rawRetries = 0
+    rawRetries = DEFAULT_RETRIES
   }
 
   const parsedRetries = Number(rawRetries)
@@ -166,12 +167,12 @@ export function normalizeRetryOptions(options = {}, defaults = {}) {
 
 /**
  * Executes an async operation with exponential backoff + jitter on retryable errors.
- * Defaults to 0 retries (exact single-attempt behavior) unless `retries > 0` is configured.
+ * Defaults to `DEFAULT_RETRIES` (3) retries unless overridden (pass `retries: 0` or `retry: false` to disable).
  *
  * @template T
  * @param {() => Promise<T>} fn
  * @param {object} [options]
- * @param {number} [options.retries=0] Number of retries after the initial attempt
+ * @param {number} [options.retries=3] Number of retries after the initial attempt
  * @param {number} [options.baseDelayMs=15] Base backoff delay in ms
  * @param {number} [options.maxDelayMs=1000] Maximum backoff delay in ms
  * @param {number} [options.maxElapsedMs=0] Optional total elapsed-time budget in ms (0 = unlimited)

@@ -1,6 +1,6 @@
 import { parseModel } from 'models'
 import { nanoid } from 'nanoid'
-import { isRetryableD1Error, normalizeRetryOptions, withRetry } from './retry.js'
+import { DEFAULT_RETRIES, isRetryableD1Error, normalizeRetryOptions, withRetry } from './retry.js'
 
 // This prevents TypeError: Do not know how to serialize a BigInt
 // https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/BigInt#use_within_json
@@ -43,7 +43,7 @@ export class D1 {
    *
    * @param {*} db a cloudflare d1 binding (ie: env.D1)
    * @param {object} [options]
-   * @param {number} [options.retries=5] number of retries on transient D1 errors (default: 5)
+   * @param {number} [options.retries=3] number of retries on transient D1 errors (default: 3)
    * @param {number} [options.baseDelayMs=15] base backoff delay in ms
    * @param {number} [options.maxDelayMs=1000] maximum backoff delay in ms
    * @param {number} [options.maxElapsedMs=0] optional total retry time budget in ms
@@ -53,7 +53,7 @@ export class D1 {
   constructor(db, options = {}) {
     this.db = db
     this.retryOptions = normalizeRetryOptions(options, {
-      retries: 5,
+      retries: DEFAULT_RETRIES,
       shouldRetry: isRetryableD1Error,
     })
     this.debug = this.retryOptions.debug

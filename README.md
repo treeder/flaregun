@@ -62,8 +62,8 @@ import { User, OrgUser } from './models/user.js'
 
 // D1
 let d1 = new D1(env.D1) // just adds some extra functionality to the built in d1 interface, you can still use it just as you normally would too.
-// Optional retry config (D1 defaults to retries: 5 on transient errors; pass retries: 0 to disable)
-// let d1 = new D1(env.D1, { retries: 3, maxElapsedMs: 8000 })
+// Optional retry config (defaults to retries: 3 on transient errors; pass retries: 0 to disable)
+// let d1 = new D1(env.D1, { retries: 5, maxElapsedMs: 8000 })
 
 // then you can use the new functions
 // insert new data
@@ -190,8 +190,8 @@ let list = await kv.list({ prefix: 'user:' })
 // Clear all keys
 await kv.clear()
 
-// Optional transient-error retries (disabled by default: retries: 0)
-let resilientKv = new KV(env.KV, { retries: 3, baseDelayMs: 15, maxElapsedMs: 8000 })
+// Transient-error retries are enabled by default (retries: 3; pass { retries: 0 } to disable)
+let customKv = new KV(env.KV, { retries: 5, baseDelayMs: 15, maxElapsedMs: 8000 })
 ```
 
 ### Scoped Storage (Namespacing)
@@ -221,19 +221,19 @@ const scopedUserStorage = tenantStorage.scope(`user:${user.id}`) // prefix: 'ten
 
 ## R2
 
-A lightweight wrapper around Cloudflare's R2 bucket binding (`get`, `head`, `put`, `delete`, `list`, `createMultipartUpload`, `resumeMultipartUpload`) with opt-in transient-error retries (`retries: 0` by default so behavior matches the raw binding unless enabled):
+A lightweight wrapper around Cloudflare's R2 bucket binding (`get`, `head`, `put`, `delete`, `list`, `createMultipartUpload`, `resumeMultipartUpload`) with automatic transient-error retries (`retries: 3` by default; pass `{ retries: 0 }` to disable):
 
 ```js
 import { R2 } from 'flaregun'
 
-// No retries by default (exact native binding behavior)
+// Retries transient R2 errors (e.g. Cloudflare R2 internal error (10001)) up to 3 times by default
 let r2 = new R2(env.R2)
 
-// Opt in to transient-error retries (e.g. Cloudflare R2 internal error 10001)
-let resilientR2 = new R2(env.R2, { retries: 3, baseDelayMs: 15, maxElapsedMs: 8000 })
+// Customize or disable retries (pass retries: 0 to disable)
+let customR2 = new R2(env.R2, { retries: 5, baseDelayMs: 15, maxElapsedMs: 8000 })
 
-await resilientR2.put('uploads/logo.png', bytes, { httpMetadata: { contentType: 'image/png' } })
-const obj = await resilientR2.get('uploads/logo.png')
+await r2.put('uploads/logo.png', bytes, { httpMetadata: { contentType: 'image/png' } })
+const obj = await r2.get('uploads/logo.png')
 ```
 
 > Note: `ReadableStream` values passed to `KV.put` or `R2.put` are never retried because streams cannot be safely re-read after consumption.
@@ -244,8 +244,8 @@ Initialize wrapped bindings once in your request setup middleware and read them 
 
 ```js
 c.data.d1 = new D1(c.env.D1)
-c.data.kv = new KV(c.env.KV, { retries: 3 })
-c.data.r2 = new R2(c.env.R2, { retries: 3 })
+c.data.kv = new KV(c.env.KV)
+c.data.r2 = new R2(c.env.R2)
 ```
 
 ## Error Handler

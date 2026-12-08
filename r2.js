@@ -1,13 +1,13 @@
-import { isRetryableR2Error, normalizeRetryOptions, withRetry } from './retry.js'
+import { DEFAULT_RETRIES, isRetryableR2Error, normalizeRetryOptions, withRetry } from './retry.js'
 
 export class R2 {
   /**
-   * Wrapper around a Cloudflare R2 bucket binding with optional transient-error retries.
-   * Retries are disabled by default (`retries: 0`) to preserve exact native binding behavior.
+   * Wrapper around a Cloudflare R2 bucket binding with automatic transient-error retries.
+   * Defaults to 3 retries on transient R2 errors; pass `{ retries: 0 }` or `{ retry: false }` to disable.
    *
    * @param {*} r2 Cloudflare R2 bucket binding or another R2 instance
    * @param {object} [options]
-   * @param {number} [options.retries=0] Number of retries on transient R2 errors (default: 0)
+   * @param {number} [options.retries=3] Number of retries on transient R2 errors (default: 3)
    * @param {number} [options.baseDelayMs=15] Base backoff delay in ms
    * @param {number} [options.maxDelayMs=1000] Maximum backoff delay in ms
    * @param {number} [options.maxElapsedMs=0] Optional total retry time budget in ms
@@ -24,7 +24,7 @@ export class R2 {
     } else {
       this.r2 = r2
       this.retryOptions = normalizeRetryOptions(options, {
-        retries: 0,
+        retries: DEFAULT_RETRIES,
         shouldRetry: isRetryableR2Error,
       })
     }

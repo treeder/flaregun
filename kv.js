@@ -1,4 +1,4 @@
-import { isRetryableKVError, normalizeRetryOptions, withRetry } from './retry.js'
+import { DEFAULT_RETRIES, isRetryableKVError, normalizeRetryOptions, withRetry } from './retry.js'
 
 export class KV {
   /**
@@ -7,7 +7,7 @@ export class KV {
    * @param {object} [options] options object
    * @param {string} [options.prefix] prefix string to prepend to all keys
    * @param {string} [options.delimiter] delimiter for scoping (default: ':')
-   * @param {number} [options.retries=0] number of retries on transient KV errors (default: 0)
+   * @param {number} [options.retries=3] number of retries on transient KV errors (default: 3)
    * @param {number} [options.baseDelayMs=15] base backoff delay in ms
    * @param {number} [options.maxDelayMs=1000] maximum backoff delay in ms
    * @param {number} [options.maxElapsedMs=0] optional total retry time budget in ms
@@ -28,7 +28,7 @@ export class KV {
       this.prefix = options.prefix || ''
       this.delimiter = options.delimiter !== undefined ? options.delimiter : ':'
       this.retryOptions = normalizeRetryOptions(options, {
-        retries: 0,
+        retries: DEFAULT_RETRIES,
         shouldRetry: isRetryableKVError,
       })
     }
