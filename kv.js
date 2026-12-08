@@ -19,7 +19,10 @@ export class KV {
       this.kv = kv.kv
       this.delimiter = options.delimiter !== undefined ? options.delimiter : kv.delimiter
       this.prefix = (kv.prefix || '') + (options.prefix || '')
-      this.retryOptions = normalizeRetryOptions(options, kv.retryOptions)
+      this.retryOptions = normalizeRetryOptions(options, {
+        ...kv.retryOptions,
+        debug: kv.debug,
+      })
     } else {
       this.kv = kv
       this.prefix = options.prefix || ''
@@ -57,12 +60,9 @@ export class KV {
     if (p && delimiter && !p.endsWith(delimiter)) {
       p += delimiter
     }
-    const nextPrefix = this.prefix ? `${this.prefix}${p}` : p
-    return new KV(this.kv, {
-      ...this.retryOptions,
-      debug: this.debug,
+    return new KV(this, {
       ...options,
-      prefix: nextPrefix,
+      prefix: p,
       delimiter,
     })
   }

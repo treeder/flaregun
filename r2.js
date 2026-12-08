@@ -17,7 +17,10 @@ export class R2 {
   constructor(r2, options = {}) {
     if (r2 instanceof R2) {
       this.r2 = r2.r2
-      this.retryOptions = normalizeRetryOptions(options, r2.retryOptions)
+      this.retryOptions = normalizeRetryOptions(options, {
+        ...r2.retryOptions,
+        debug: r2.debug,
+      })
     } else {
       this.r2 = r2
       this.retryOptions = normalizeRetryOptions(options, {

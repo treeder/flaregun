@@ -250,6 +250,36 @@ async function testWorkerMiddleware() {
   assert.strictEqual(mwCalls, 0, 'Scanner probes should not invoke middleware')
   assert.strictEqual(assetsCalls, 0, 'Scanner probes should not invoke ASSETS.fetch')
 
+  // Test 9: Middleware mutations to c.env propagate through c.next(), and explicit nextEnv takes precedence
+  const envWorker = createWorker({
+    modules: {
+      './functions/_middleware.js': async () => ({
+        onRequest: async (c) => {
+          c.env = { ...c.env, mutated: 'from-root-mw' }
+          return c.next()
+        },
+      }),
+      './functions/override/_middleware.js': async () => ({
+        onRequest: async (c) => {
+          c.env = { ...c.env, mutated: 'ignored-because-explicit-nextEnv' }
+          return c.next(c.request, { ...c.env, mutated: 'from-explicit-nextEnv' })
+        },
+      }),
+      './functions/propagated.js': async () => ({
+        onRequest: async (c) => new Response(JSON.stringify({ mutated: c.env.mutated, base: c.env.base })),
+      }),
+      './functions/override/index.js': async () => ({
+        onRequest: async (c) => new Response(JSON.stringify({ mutated: c.env.mutated, base: c.env.base })),
+      }),
+    },
+  })
+  const baseEnv = { ...mockEnv, base: 'initial' }
+  const resPropagated = await envWorker.fetch(new Request('http://localhost/propagated'), baseEnv, mockCtx)
+  assert.deepStrictEqual(await resPropagated.json(), { mutated: 'from-root-mw', base: 'initial' })
+
+  const resOverride = await envWorker.fetch(new Request('http://localhost/override'), baseEnv, mockCtx)
+  assert.deepStrictEqual(await resOverride.json(), { mutated: 'from-explicit-nextEnv', base: 'initial' })
+
   console.log('All middleware unit tests passed successfully!')
 }
 

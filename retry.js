@@ -30,7 +30,7 @@ export const RETRYABLE_KV_PATTERNS = [
 ]
 
 export const RETRYABLE_R2_PATTERNS = [
-  '10001',
+  '(10001)',
   'please try again',
   'internal error',
   'internal server error',
@@ -43,14 +43,22 @@ export const RETRYABLE_R2_PATTERNS = [
   'gateway timeout',
 ]
 
+const NON_RETRYABLE_HTTP_4XX_RE =
+  /(?:failed:\s*|http\s+|status[:\s]+)4\d{2}\b|\b(?:400 bad request|401 unauthorized|403 forbidden|404 not found|409 conflict|412 precondition failed|413 payload too large|429 too many requests|too many requests)\b/i
+
 function checkHttpStatus(err) {
-  if (!err || typeof err !== 'object' || err.status === undefined || err.status === null) {
-    return null
+  if (err && typeof err === 'object') {
+    const rawStatus = err.status ?? err.statusCode
+    if (rawStatus !== undefined && rawStatus !== null && rawStatus !== '') {
+      const status = Number(rawStatus)
+      if (Number.isFinite(status)) {
+        if (status >= 500 && status < 600) return true
+        if (status >= 400 && status < 500) return false
+      }
+    }
   }
-  const status = Number(err.status)
-  if (!Number.isFinite(status)) return null
-  if (status >= 500 && status < 600) return true
-  if (status >= 400 && status < 500) return false
+  const msg = String(err?.message || err)
+  if (NON_RETRYABLE_HTTP_4XX_RE.test(msg)) return false
   return null
 }
 
@@ -187,15 +195,11 @@ export async function withRetry(fn, options = {}) {
     try {
       return await fn()
     } catch (err) {
-      const withinElapsedBudget = cfg.maxElapsedMs <= 0 || Date.now() - startedAt < cfg.maxElapsedMs
-      if (attempt <= cfg.retries && withinElapsedBudget && shouldRetry(err, attempt)) {
-        let delay = Math.min(cfg.maxDelayMs, Math.pow(2, attempt) * cfg.baseDelayMs) + Math.random() * cfg.baseDelayMs
-        if (cfg.maxElapsedMs > 0) {
-          const remaining = cfg.maxElapsedMs - (Date.now() - startedAt)
-          if (remaining <= 0) {
-            throw err
-          }
-          delay = Math.min(delay, remaining)
+      const remaining = cfg.maxElapsedMs > 0 ? cfg.maxElapsedMs - (Date.now() - startedAt) : Infinity
+      if (attempt <= cfg.retries && remaining > 0 && shouldRetry(err, attempt)) {
+        const delay = Math.min(cfg.maxDelayMs, Math.pow(2, attempt) * cfg.baseDelayMs + Math.random() * cfg.baseDelayMs)
+        if (cfg.maxElapsedMs > 0 && delay >= remaining) {
+          throw err
         }
         if (cfg.debug) {
           console.log(`Retrying ${label}, attempt ${attempt}: ${err?.message || err}`)

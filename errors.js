@@ -94,19 +94,24 @@ export class ErrorHandler {
       }
       filenameAndLineNumbers = filenameAndLineNumbers.trim()
       // console.log('ErrorHandler: filenameAndLineNumbers:', filenameAndLineNumbers)
-      const kv = c?.data?.kv || c?.env?.KV
+      const dataKv = c?.data?.kv
+      const kv = (dataKv && (!('kv' in dataKv) || dataKv.kv) ? dataKv : null) || c?.env?.KV
       if (!this.options.force && kv) {
-        // console.log('checking KV for duplicates')
-        let key = `errors/${filenameAndLineNumbers}`
-        let errorKV = await kv.get(key)
-        if (errorKV) {
-          // console.log('found duplicate error, not posting')
-          return
+        try {
+          // console.log('checking KV for duplicates')
+          let key = `errors/${filenameAndLineNumbers}`
+          let errorKV = await kv.get(key)
+          if (errorKV) {
+            // console.log('found duplicate error, not posting')
+            return
+          }
+          // console.log("posting to KV so we don't send duplicates")
+          await kv.put(key, message, {
+            expirationTtl: 60 * 60 * 24 * 2, // 2 days
+          })
+        } catch (e) {
+          console.log('ErrorHandler: error accessing KV for deduplication:', e)
         }
-        // console.log("posting to KV so we don't send duplicates")
-        await kv.put(key, message, {
-          expirationTtl: 60 * 60 * 24 * 2, // 2 days
-        })
       }
       try {
         let r = await api(postTo.url, options)

@@ -17,15 +17,23 @@ describe('retry helpers (retry.js)', () => {
     expect(isRetryableKVError(new Error('KV PUT failed: 500 Internal Server Error'))).toBe(true)
     expect(isRetryableKVError(new Error('We encountered an internal error. Please try again.'))).toBe(true)
     expect(isRetryableKVError(Object.assign(new Error('Upstream error'), { status: 503 }))).toBe(true)
+    expect(isRetryableKVError(Object.assign(new Error('Upstream error'), { statusCode: 503 }))).toBe(true)
     expect(isRetryableKVError(new Error('KV put() limit exceeded for the day.'))).toBe(false)
     expect(
       isRetryableKVError(Object.assign(new Error('Too many requests, please try again later'), { status: 429 })),
     ).toBe(false)
+    expect(
+      isRetryableKVError(Object.assign(new Error('Too many requests, please try again later'), { statusCode: 429 })),
+    ).toBe(false)
+    expect(isRetryableKVError(new Error('KV PUT failed: 429 Too Many Requests: Please try again later'))).toBe(false)
+    expect(isRetryableKVError(new Error('KV PUT failed: 400 Bad Request: Please try again'))).toBe(false)
 
     expect(isRetryableR2Error(new Error('get: We encountered an internal error. Please try again. (10001)'))).toBe(true)
     expect(isRetryableR2Error(new Error('500 Internal Server Error'))).toBe(true)
     expect(isRetryableR2Error(Object.assign(new Error('Bad Gateway'), { status: 502 }))).toBe(true)
     expect(isRetryableR2Error(new Error('Invalid key format'))).toBe(false)
+    expect(isRetryableR2Error(new Error('Invalid key "uploads/10001.png"'))).toBe(false)
+    expect(isRetryableR2Error(new Error('R2 PUT failed: 403 Forbidden: Please try again'))).toBe(false)
     expect(isRetryableR2Error(Object.assign(new Error('Please try again'), { status: 400 }))).toBe(false)
 
     expect(isRetryableD1Error(new Error('D1_ERROR: internal error'))).toBe(true)
@@ -67,6 +75,47 @@ describe('retry helpers (retry.js)', () => {
       ),
     ).rejects.toThrow('transient')
     expect(slowCalls).toBe(1)
+
+    // maxDelayMs clamps total delay including jitter, and delay >= remaining throws immediately without sleeping
+    const delays = []
+    const origSetTimeout = globalThis.setTimeout
+    const timeoutSpy = vi.spyOn(globalThis, 'setTimeout').mockImplementation((fn, ms, ...args) => {
+      delays.push(ms)
+      return origSetTimeout(fn, 0, ...args)
+    })
+    try {
+      let clampedCalls = 0
+      await expect(
+        withRetry(
+          async () => {
+            clampedCalls++
+            throw new Error('transient')
+          },
+          { retries: 2, baseDelayMs: 500, maxDelayMs: 100 },
+        ),
+      ).rejects.toThrow('transient')
+      expect(clampedCalls).toBe(3)
+      expect(delays.length).toBe(2)
+      for (const d of delays) {
+        expect(d).toBeLessThanOrEqual(100)
+      }
+
+      delays.length = 0
+      let overBudgetCalls = 0
+      await expect(
+        withRetry(
+          async () => {
+            overBudgetCalls++
+            throw new Error('transient')
+          },
+          { retries: 3, baseDelayMs: 100, maxDelayMs: 500, maxElapsedMs: 50 },
+        ),
+      ).rejects.toThrow('transient')
+      expect(overBudgetCalls).toBe(1)
+      expect(delays.length).toBe(0)
+    } finally {
+      timeoutSpy.mockRestore()
+    }
   })
 })
 
@@ -132,6 +181,33 @@ describe('KV retry options', () => {
     })
     await expect(scoped.put('stream', stream)).rejects.toThrow('Worker exceeded memory limit.')
     expect(streamPutCalls).toBe(1)
+  })
+
+  it('allows scope() to override retry options via nested retry syntax and inherits post-construction debug', () => {
+    const raw = { get: async () => null }
+    const kv = new KV(raw, { retries: 3, baseDelayMs: 25, maxDelayMs: 500 })
+    kv.debug = true
+
+    const inherited = kv.scope('a')
+    expect(inherited.retryOptions.retries).toBe(3)
+    expect(inherited.retryOptions.baseDelayMs).toBe(25)
+    expect(inherited.debug).toBe(true)
+
+    const disabled = kv.scope('b', { retry: false })
+    expect(disabled.retryOptions.retries).toBe(0)
+    expect(disabled.prefix).toBe('b:')
+
+    const numeric = kv.scope('c', { retry: 1 })
+    expect(numeric.retryOptions.retries).toBe(1)
+    expect(numeric.retryOptions.baseDelayMs).toBe(25)
+
+    const nested = kv.scope('d', { retry: { retries: 1, baseDelayMs: 50 } })
+    expect(nested.retryOptions.retries).toBe(1)
+    expect(nested.retryOptions.baseDelayMs).toBe(50)
+    expect(nested.retryOptions.maxDelayMs).toBe(500)
+
+    const wrapped = new KV(kv)
+    expect(wrapped.debug).toBe(true)
   })
 })
 
@@ -202,9 +278,11 @@ describe('R2 wrapper & retry options', () => {
     expect(await r2.put('logo.png', new Uint8Array([1, 2]))).toEqual({ key: 'logo.png' })
     expect(putCalls).toBe(2)
 
-    // Wrapping another R2 inherits its retry options
+    // Wrapping another R2 inherits its retry options and post-construction debug flag
+    r2.debug = true
     const r2Again = new R2(r2)
     expect(r2Again.retryOptions.retries).toBe(3)
+    expect(r2Again.debug).toBe(true)
 
     const stream = new ReadableStream({
       start(controller) {
@@ -248,5 +326,31 @@ describe('D1 configurable retries & ErrorHandler c.data.kv preference', () => {
     await handler.doPost(c, new Error('boom'))
     expect(dataKvGet).toHaveBeenCalledTimes(1)
     expect(envKvGet).not.toHaveBeenCalled()
+  })
+
+  it('still delivers webhook alerts when c.data.kv wraps an undefined binding or KV throws', async () => {
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockResolvedValue(new Response('ok', { status: 200 }))
+    try {
+      const handler = new ErrorHandler({
+        postTo: { url: 'https://example.com/webhook' },
+      })
+
+      // Unbound KV wrapper (new KV(undefined)) skips deduplication instead of throwing TypeError
+      await handler.doPost({ data: { kv: new KV(undefined) }, env: {} }, new Error('unbound kv boom'))
+      expect(fetchSpy).toHaveBeenCalledTimes(1)
+
+      // Failing KV during deduplication still delivers the webhook alert
+      const failingKv = {
+        get: vi.fn(async () => {
+          throw new Error('KV outage')
+        }),
+        put: vi.fn(),
+      }
+      await handler.doPost({ data: { kv: failingKv }, env: {} }, new Error('kv outage boom'))
+      expect(failingKv.get).toHaveBeenCalledTimes(1)
+      expect(fetchSpy).toHaveBeenCalledTimes(2)
+    } finally {
+      fetchSpy.mockRestore()
+    }
   })
 })
