@@ -7,8 +7,9 @@ Guidelines and instructions for using the `flaregun` library on Cloudflare.
 The `D1` class wraps the native Cloudflare D1 Database binding to add advanced object mapping, query builders, and automated field formatting.
 
 ### Instantiation
-- Instantiate with `new D1(env.D1)` or retrieve from context if pre-initialized (e.g. `c.data.d1`).
-- You can enable debugging by setting `d1.debug = true`.
+- Instantiate with `new D1(env.D1, options)` or retrieve from context if pre-initialized (e.g. `c.data.d1`).
+- Retry options: `retries` (default `5`), `baseDelayMs` (default `15`), `maxDelayMs` (default `1000`), `maxElapsedMs` (default `0` / unlimited), `shouldRetry`, and `debug`.
+- You can enable debugging by setting `d1.debug = true` or passing `{ debug: true }`.
 
 ### Models and Table Names
 - Always pass the model class (using the `models` npm library) rather than a string table name for database operations (`get`, `insert`, `update`, `delete`, `all`, `first`, `count`, and joins). String table names are supported only as a fallback when no model class exists.
@@ -79,7 +80,8 @@ The `all` / `query` methods accept a query options object `q` with the following
 
 A wrapper around the Cloudflare KV binding that simplifies reading and writing JSON objects.
 
-- **Instantiation**: Instantiate with `new KV(env.KV)` or retrieve from context (e.g. `c.data.kv`).
+- **Instantiation**: Instantiate with `new KV(env.KV, options)` or retrieve from context (e.g. `c.data.kv`).
+- **Retry Options**: Retries are **disabled by default** (`retries: 0`). Opt in with `new KV(env.KV, { retries: 3 })` (supports `retries`, `baseDelayMs`, `maxDelayMs`, `maxElapsedMs`, `shouldRetry`, `debug`; inherited by `kv.scope(...)`; `ReadableStream` `put` bodies are never retried).
 - **JSON Storage**:
   - Store objects: `await kv.putJSON(key, { foo: 'bar' })`.
   - Retrieve objects: `const data = await kv.getJSON(key)`. (Automatically returns `null` or parsed JSON).
@@ -89,6 +91,16 @@ A wrapper around the Cloudflare KV binding that simplifies reading and writing J
   - Prefixing is handled automatically on reads/writes.
   - `list()` strips the scope prefix from returned key names.
   - `clear()` deletes only keys within that scope, leaving the rest of KV untouched.
+
+---
+
+## R2 Wrapper (`flaregun/r2.js`)
+
+A lightweight wrapper around Cloudflare's R2 bucket binding with optional transient-error retries.
+
+- **Instantiation**: Instantiate with `new R2(env.R2, options)` or retrieve from context (e.g. `c.data.r2`).
+- **Retry Options**: Retries are **disabled by default** (`retries: 0`). Opt in with `new R2(env.R2, { retries: 3 })` to retry transient Cloudflare R2 errors (e.g., error `10001`, `5xx`, network resets). `ReadableStream` `put` bodies are passed through without retry.
+- **Methods**: `get`, `head`, `put`, `delete`, `list`, `createMultipartUpload`, and `resumeMultipartUpload`.
 
 ---
 
@@ -121,7 +133,7 @@ Formats errors for Cloudflare Logs, responds with clean JSON errors, and handles
   }
   ```
 - **Alert Webhooks**: Configured via `options.postTo`.
-- **Deduplication**: Automatically suppresses duplicate error reports for 2 days by checking and recording occurrences in `c.env.KV` (if bound).
+- **Deduplication**: Automatically suppresses duplicate error reports for 2 days by checking and recording occurrences in `c.data.kv` (falling back to `c.env.KV` if bound).
 
 ---
 

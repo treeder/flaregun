@@ -23,6 +23,8 @@
     "index.js",
     "kv.js",
     "logger.js",
+    "r2.js",
+    "retry.js",
     "scheduler.js",
     "utils.js",
     "worker.js"

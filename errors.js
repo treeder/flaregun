@@ -94,16 +94,17 @@ export class ErrorHandler {
       }
       filenameAndLineNumbers = filenameAndLineNumbers.trim()
       // console.log('ErrorHandler: filenameAndLineNumbers:', filenameAndLineNumbers)
-      if (!this.options.force && c.env.KV) {
+      const kv = c?.data?.kv || c?.env?.KV
+      if (!this.options.force && kv) {
         // console.log('checking KV for duplicates')
         let key = `errors/${filenameAndLineNumbers}`
-        let errorKV = await c.env.KV.get(key)
+        let errorKV = await kv.get(key)
         if (errorKV) {
           // console.log('found duplicate error, not posting')
           return
         }
         // console.log("posting to KV so we don't send duplicates")
-        await c.env.KV.put(key, message, {
+        await kv.put(key, message, {
           expirationTtl: 60 * 60 * 24 * 2, // 2 days
         })
       }
