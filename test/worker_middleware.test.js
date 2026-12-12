@@ -383,6 +383,28 @@ describe('worker middleware and routing', () => {
       expect(mwCalls).toBe(0)
     })
 
+    it('returns 404 for unmatched WebSocket upgrades when env.ASSETS is absent', async () => {
+      let mwCalls = 0
+      const wsWorker = createWorker({
+        modules: {
+          './functions/_middleware.js': async () => ({
+            onRequest: async (c) => {
+              mwCalls++
+              return c.next()
+            },
+          }),
+        },
+      })
+
+      const req = new Request('http://localhost/unmatched-ws', {
+        headers: { Upgrade: 'websocket' },
+      })
+      const res = await wsWorker.fetch(req, {}, mockCtx)
+
+      expect(res.status).toBe(404)
+      expect(mwCalls).toBe(0)
+    })
+
     it('forwards Vite HMR WebSockets directly to ASSETS even when / matches a route', async () => {
       let indexCalls = 0
       const hmrResponse = { status: 101, webSocket: { source: 'vite-hmr' } }
@@ -412,9 +434,20 @@ describe('worker middleware and routing', () => {
 
       expect(res).toBe(hmrResponse)
       expect(indexCalls).toBe(0)
+
+      const pingReq = new Request('http://localhost/', {
+        headers: {
+          Upgrade: 'websocket',
+          'Sec-WebSocket-Protocol': 'custom-proto, Vite-Ping',
+        },
+      })
+      const pingRes = await wsWorker.fetch(pingReq, env, mockCtx)
+
+      expect(pingRes).toBe(hmrResponse)
+      expect(indexCalls).toBe(0)
     })
 
-    it('still blocks vulnerability scan paths even when Upgrade: websocket is sent', async () => {
+    it('still blocks vulnerability scan paths even when Upgrade: websocket or spoofed vite-hmr protocol is sent', async () => {
       let assetsCalls = 0
       const wsWorker = createWorker({ modules: {} })
       const env = {
@@ -432,6 +465,17 @@ describe('worker middleware and routing', () => {
       const res = await wsWorker.fetch(req, env, mockCtx)
 
       expect(res.status).toBe(404)
+      expect(assetsCalls).toBe(0)
+
+      const spoofedReq = new Request('http://localhost/.env', {
+        headers: {
+          Upgrade: 'websocket',
+          'Sec-WebSocket-Protocol': 'vite-hmr',
+        },
+      })
+      const spoofedRes = await wsWorker.fetch(spoofedReq, env, mockCtx)
+
+      expect(spoofedRes.status).toBe(404)
       expect(assetsCalls).toBe(0)
     })
   })

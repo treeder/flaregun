@@ -208,12 +208,17 @@ export function createWorker(options = {}) {
 
   return {
     async fetch(request, env, ctx) {
-      const isWebSocket = request.headers.get('Upgrade')?.toLowerCase() === 'websocket'
-      if (isWebSocket && isViteHmrWebSocket(request) && env?.ASSETS) {
-        return await env.ASSETS.fetch(request)
-      }
       const url = new URL(request.url)
       const pathname = url.pathname
+      const isWebSocket = request.headers.get('Upgrade')?.toLowerCase() === 'websocket'
+      if (
+        isWebSocket &&
+        isViteHmrWebSocket(request) &&
+        env?.ASSETS &&
+        !isVulnerabilityScanPath(pathname, request.url)
+      ) {
+        return await env.ASSETS.fetch(request)
+      }
       const method = request.method
 
       const safeDecode = (str) => {
