@@ -314,4 +314,169 @@ describe('worker middleware and routing', () => {
     const resOverride = await envWorker.fetch(new Request('http://localhost/override'), baseEnv, mockCtx)
     expect(await resOverride.json()).toEqual({ mutated: 'from-explicit-nextEnv', base: 'initial' })
   })
+
+  describe('WebSocket routing', () => {
+    it('dispatches WebSocket upgrades to matched function routes and middleware', async () => {
+      const log = []
+      const wsResponse = { status: 101, webSocket: {} }
+      let assetsCalls = 0
+      const wsWorker = createWorker({
+        modules: {
+          './functions/_middleware.js': async () => ({
+            onRequest: async (c) => {
+              log.push(`mw:${c.params.venue}`)
+              return c.next()
+            },
+          }),
+          './functions/v1/venues/[venue]/ws.js': async () => ({
+            onRequestGet: async (c) => {
+              log.push(`route:${c.params.venue}`)
+              return wsResponse
+            },
+          }),
+        },
+      })
+      const env = {
+        ASSETS: {
+          fetch: async () => {
+            assetsCalls++
+            return new Response('asset', { status: 404 })
+          },
+        },
+      }
+
+      const req = new Request('http://localhost/v1/venues/my-bar/ws?role=kds', {
+        headers: { Upgrade: 'websocket' },
+      })
+      const res = await wsWorker.fetch(req, env, mockCtx)
+
+      expect(res).toBe(wsResponse)
+      expect(log).toEqual(['mw:my-bar', 'route:my-bar'])
+      expect(assetsCalls).toBe(0)
+    })
+
+    it('forwards unmatched WebSocket upgrades directly to ASSETS without running middleware', async () => {
+      let mwCalls = 0
+      const assetWsResponse = { status: 101, webSocket: { source: 'assets' } }
+      const wsWorker = createWorker({
+        modules: {
+          './functions/_middleware.js': async () => ({
+            onRequest: async (c) => {
+              mwCalls++
+              return c.next()
+            },
+          }),
+        },
+      })
+      const env = {
+        ASSETS: {
+          fetch: async () => assetWsResponse,
+        },
+      }
+
+      const req = new Request('http://localhost/unmatched-ws', {
+        headers: { Upgrade: 'websocket' },
+      })
+      const res = await wsWorker.fetch(req, env, mockCtx)
+
+      expect(res).toBe(assetWsResponse)
+      expect(mwCalls).toBe(0)
+    })
+
+    it('returns 404 for unmatched WebSocket upgrades when env.ASSETS is absent', async () => {
+      let mwCalls = 0
+      const wsWorker = createWorker({
+        modules: {
+          './functions/_middleware.js': async () => ({
+            onRequest: async (c) => {
+              mwCalls++
+              return c.next()
+            },
+          }),
+        },
+      })
+
+      const req = new Request('http://localhost/unmatched-ws', {
+        headers: { Upgrade: 'websocket' },
+      })
+      const res = await wsWorker.fetch(req, {}, mockCtx)
+
+      expect(res.status).toBe(404)
+      expect(mwCalls).toBe(0)
+    })
+
+    it('forwards Vite HMR WebSockets directly to ASSETS even when / matches a route', async () => {
+      let indexCalls = 0
+      const hmrResponse = { status: 101, webSocket: { source: 'vite-hmr' } }
+      const wsWorker = createWorker({
+        modules: {
+          './functions/index.js': async () => ({
+            onRequestGet: async () => {
+              indexCalls++
+              return new Response('<html>home</html>')
+            },
+          }),
+        },
+      })
+      const env = {
+        ASSETS: {
+          fetch: async () => hmrResponse,
+        },
+      }
+
+      const req = new Request('http://localhost/', {
+        headers: {
+          Upgrade: 'websocket',
+          'Sec-WebSocket-Protocol': 'vite-hmr',
+        },
+      })
+      const res = await wsWorker.fetch(req, env, mockCtx)
+
+      expect(res).toBe(hmrResponse)
+      expect(indexCalls).toBe(0)
+
+      const pingReq = new Request('http://localhost/', {
+        headers: {
+          Upgrade: 'websocket',
+          'Sec-WebSocket-Protocol': 'custom-proto, Vite-Ping',
+        },
+      })
+      const pingRes = await wsWorker.fetch(pingReq, env, mockCtx)
+
+      expect(pingRes).toBe(hmrResponse)
+      expect(indexCalls).toBe(0)
+    })
+
+    it('still blocks vulnerability scan paths even when Upgrade: websocket or spoofed vite-hmr protocol is sent', async () => {
+      let assetsCalls = 0
+      const wsWorker = createWorker({ modules: {} })
+      const env = {
+        ASSETS: {
+          fetch: async () => {
+            assetsCalls++
+            return new Response('asset', { status: 200 })
+          },
+        },
+      }
+
+      const req = new Request('http://localhost/.env', {
+        headers: { Upgrade: 'websocket' },
+      })
+      const res = await wsWorker.fetch(req, env, mockCtx)
+
+      expect(res.status).toBe(404)
+      expect(assetsCalls).toBe(0)
+
+      const spoofedReq = new Request('http://localhost/.env', {
+        headers: {
+          Upgrade: 'websocket',
+          'Sec-WebSocket-Protocol': 'vite-hmr',
+        },
+      })
+      const spoofedRes = await wsWorker.fetch(spoofedReq, env, mockCtx)
+
+      expect(spoofedRes.status).toBe(404)
+      expect(assetsCalls).toBe(0)
+    })
+  })
 })
