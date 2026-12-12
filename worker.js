@@ -91,6 +91,15 @@ export function isVulnerabilityScanPath(pathname = '', rawUrl = '') {
   return false
 }
 
+function isViteHmrWebSocket(request) {
+  const protocol = request.headers.get('Sec-WebSocket-Protocol')
+  if (!protocol) return false
+  return protocol
+    .split(',')
+    .map((p) => p.trim().toLowerCase())
+    .some((p) => p === 'vite-hmr' || p === 'vite-ping')
+}
+
 function notFoundScanResponse() {
   return new Response('Not Found', {
     status: 404,
@@ -199,7 +208,8 @@ export function createWorker(options = {}) {
 
   return {
     async fetch(request, env, ctx) {
-      if (request.headers.get('Upgrade')?.toLowerCase() === 'websocket') {
+      const isWebSocket = request.headers.get('Upgrade')?.toLowerCase() === 'websocket'
+      if (isWebSocket && isViteHmrWebSocket(request) && env?.ASSETS) {
         return await env.ASSETS.fetch(request)
       }
       const url = new URL(request.url)
@@ -255,6 +265,10 @@ export function createWorker(options = {}) {
 
       if (!matchedRoute && isVulnerabilityScanPath(pathname, request.url)) {
         return notFoundScanResponse()
+      }
+
+      if (isWebSocket && !matchedRoute) {
+        return env?.ASSETS ? await env.ASSETS.fetch(request) : new Response('Not Found', { status: 404 })
       }
 
       const tasks = matchedMiddlewares.map((m) => ({ type: 'middleware', info: m }))
