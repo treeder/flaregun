@@ -479,4 +479,303 @@ describe('worker middleware and routing', () => {
       expect(assetsCalls).toBe(0)
     })
   })
+
+  describe('safe ASSETS fallback', () => {
+    it('rejects non-GET/HEAD unmatched requests with 404 without calling ASSETS.fetch', async () => {
+      let assetsCalls = 0
+      const worker = createWorker({
+        modules: {
+          './functions/_middleware.js': async () => ({
+            onRequest: async (c) => c.next(),
+          }),
+          './functions/get-only.js': async () => ({
+            onRequestGet: async () => new Response('ok'),
+          }),
+        },
+      })
+      const env = {
+        ASSETS: {
+          fetch: async () => {
+            assetsCalls++
+            return new Response('asset', { status: 200 })
+          },
+        },
+      }
+
+      for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
+        const res = await worker.fetch(new Request('http://localhost/unmatched', { method }), env, mockCtx)
+        expect(res.status, `Expected 404 for ${method} /unmatched`).toBe(404)
+        expect(await res.text()).toBe('Not Found')
+      }
+
+      // Also verify method mismatch on a GET-only route does not fall through to ASSETS.fetch
+      const postGetOnly = await worker.fetch(new Request('http://localhost/get-only', { method: 'POST' }), env, mockCtx)
+      expect(postGetOnly.status).toBe(404)
+      expect(assetsCalls).toBe(0)
+
+      // GET and HEAD still reach ASSETS.fetch for unmatched static paths
+      const getRes = await worker.fetch(new Request('http://localhost/app.js', { method: 'GET' }), env, mockCtx)
+      expect(getRes.status).toBe(200)
+      const headRes = await worker.fetch(new Request('http://localhost/app.js', { method: 'HEAD' }), env, mockCtx)
+      expect(headRes.status).toBe(200)
+      expect(assetsCalls).toBe(2)
+    })
+
+    it('returns a clean 404 without throwing when env.ASSETS is missing', async () => {
+      const worker = createWorker({ modules: {} })
+
+      const resEmptyEnv = await worker.fetch(new Request('http://localhost/missing.png'), {}, mockCtx)
+      expect(resEmptyEnv.status).toBe(404)
+      expect(await resEmptyEnv.text()).toBe('Not Found')
+
+      const resUndefinedEnv = await worker.fetch(new Request('http://localhost/missing.png'), undefined, mockCtx)
+      expect(resUndefinedEnv.status).toBe(404)
+      expect(await resUndefinedEnv.text()).toBe('Not Found')
+    })
+
+    it('supports opt-in assetFilter callback (sync and async) for static ASSETS fallback', async () => {
+      let assetsCalls = 0
+      const seenContexts = []
+      const worker = createWorker({
+        modules: {
+          './functions/api/ping.js': async () => ({
+            onRequestGet: async () => new Response('pong'),
+          }),
+        },
+        assetFilter: async (req, { pathname, url, env }) => {
+          seenContexts.push({ method: req.method, pathname, origin: url.origin, hasAssets: Boolean(env?.ASSETS) })
+          return pathname.startsWith('/assets/')
+        },
+      })
+      const env = {
+        ASSETS: {
+          fetch: async () => {
+            assetsCalls++
+            return new Response('static-ok', { status: 200 })
+          },
+        },
+      }
+
+      // Matched function route bypasses assetFilter completely
+      const apiRes = await worker.fetch(new Request('http://localhost/api/ping'), env, mockCtx)
+      expect(apiRes.status).toBe(200)
+      expect(await apiRes.text()).toBe('pong')
+      expect(seenContexts).toHaveLength(0)
+
+      // Disallowed path returns 404 without calling ASSETS.fetch
+      const blockedRes = await worker.fetch(new Request('http://localhost/random-page'), env, mockCtx)
+      expect(blockedRes.status).toBe(404)
+      expect(await blockedRes.text()).toBe('Not Found')
+      expect(assetsCalls).toBe(0)
+
+      // Allowed GET and HEAD paths reach ASSETS.fetch
+      const allowedRes = await worker.fetch(new Request('http://localhost/assets/logo.png'), env, mockCtx)
+      expect(allowedRes.status).toBe(200)
+      expect(await allowedRes.text()).toBe('static-ok')
+      const allowedHeadRes = await worker.fetch(
+        new Request('http://localhost/assets/logo.png', { method: 'HEAD' }),
+        env,
+        mockCtx,
+      )
+      expect(allowedHeadRes.status).toBe(200)
+      const blockedHeadRes = await worker.fetch(
+        new Request('http://localhost/random-page', { method: 'HEAD' }),
+        env,
+        mockCtx,
+      )
+      expect(blockedHeadRes.status).toBe(404)
+      expect(assetsCalls).toBe(2)
+
+      // Non-GET/HEAD requests return 404 without invoking assetFilter or ASSETS.fetch
+      const postRes = await worker.fetch(
+        new Request('http://localhost/assets/logo.png', { method: 'POST' }),
+        env,
+        mockCtx,
+      )
+      expect(postRes.status).toBe(404)
+      expect(assetsCalls).toBe(2)
+
+      // Missing env.ASSETS returns 404 without invoking assetFilter
+      const missingAssetsRes = await worker.fetch(new Request('http://localhost/assets/logo.png'), {}, mockCtx)
+      expect(missingAssetsRes.status).toBe(404)
+
+      expect(seenContexts).toEqual([
+        { method: 'GET', pathname: '/random-page', origin: 'http://localhost', hasAssets: true },
+        { method: 'GET', pathname: '/assets/logo.png', origin: 'http://localhost', hasAssets: true },
+        { method: 'HEAD', pathname: '/assets/logo.png', origin: 'http://localhost', hasAssets: true },
+        { method: 'HEAD', pathname: '/random-page', origin: 'http://localhost', hasAssets: true },
+      ])
+
+      // Synchronous boolean-returning assetFilter works identically
+      let syncAssetsCalls = 0
+      const syncWorker = createWorker({
+        modules: {},
+        assetFilter: (_req, { pathname }) => pathname.startsWith('/public/'),
+      })
+      const syncEnv = {
+        ASSETS: {
+          fetch: async () => {
+            syncAssetsCalls++
+            return new Response('sync-ok', { status: 200 })
+          },
+        },
+      }
+      const syncBlocked = await syncWorker.fetch(new Request('http://localhost/private.txt'), syncEnv, mockCtx)
+      expect(syncBlocked.status).toBe(404)
+      const syncAllowed = await syncWorker.fetch(new Request('http://localhost/public/app.css'), syncEnv, mockCtx)
+      expect(syncAllowed.status).toBe(200)
+      expect(await syncAllowed.text()).toBe('sync-ok')
+      expect(syncAssetsCalls).toBe(1)
+    })
+
+    it('prevents spoofed WebSocket or Vite HMR headers from bypassing method guard or assetFilter', async () => {
+      let assetsCalls = 0
+      let filterCalls = 0
+      const worker = createWorker({
+        modules: {
+          './functions/get-only.js': async () => ({
+            onRequestGet: async () => new Response('ok'),
+          }),
+          './functions/post-only.js': async () => ({
+            onRequestPost: async () => new Response('created', { status: 201 }),
+          }),
+        },
+        assetFilter: (_req, { pathname }) => {
+          filterCalls++
+          return pathname.startsWith('/assets/')
+        },
+      })
+      const env = {
+        ASSETS: {
+          fetch: async () => {
+            assetsCalls++
+            return new Response('leaked-static', { status: 200 })
+          },
+        },
+      }
+
+      // Spoofed Upgrade: websocket on POST unmatched and method-mismatched routes returns 404 without filter or ASSETS
+      const postUnmatchedWs = await worker.fetch(
+        new Request('http://localhost/assets/logo.png', {
+          method: 'POST',
+          headers: { Upgrade: 'websocket' },
+        }),
+        env,
+        mockCtx,
+      )
+      expect(postUnmatchedWs.status).toBe(404)
+
+      const postGetOnlyWs = await worker.fetch(
+        new Request('http://localhost/get-only', {
+          method: 'POST',
+          headers: { Upgrade: 'websocket' },
+        }),
+        env,
+        mockCtx,
+      )
+      expect(postGetOnlyWs.status).toBe(404)
+
+      const postHmrSpoof = await worker.fetch(
+        new Request('http://localhost/disallowed', {
+          method: 'POST',
+          headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': 'vite-hmr' },
+        }),
+        env,
+        mockCtx,
+      )
+      expect(postHmrSpoof.status).toBe(404)
+      expect(filterCalls).toBe(0)
+      expect(assetsCalls).toBe(0)
+
+      // Spoofed GET with Upgrade: websocket on disallowed unmatched path is blocked by assetFilter before ASSETS.fetch
+      const getDisallowedWs = await worker.fetch(
+        new Request('http://localhost/disallowed', {
+          headers: { Upgrade: 'websocket' },
+        }),
+        env,
+        mockCtx,
+      )
+      expect(getDisallowedWs.status).toBe(404)
+      expect(filterCalls).toBe(1)
+      expect(assetsCalls).toBe(0)
+
+      // Spoofed GET with Upgrade: websocket on matched POST-only route (runTask fallback) is blocked by assetFilter
+      const getPostOnlyWs = await worker.fetch(
+        new Request('http://localhost/post-only', {
+          headers: { Upgrade: 'websocket' },
+        }),
+        env,
+        mockCtx,
+      )
+      expect(getPostOnlyWs.status).toBe(404)
+      expect(filterCalls).toBe(2)
+      expect(assetsCalls).toBe(0)
+
+      // Spoofed GET with vite-hmr protocol returning non-101 static file is blocked by assetFilter
+      const getHmrSpoofDisallowed = await worker.fetch(
+        new Request('http://localhost/disallowed', {
+          headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': 'vite-hmr' },
+        }),
+        env,
+        mockCtx,
+      )
+      expect(getHmrSpoofDisallowed.status).toBe(404)
+      expect(filterCalls).toBe(3)
+
+      // GET with vite-hmr protocol returning non-101 static file on an allowed path is permitted by assetFilter
+      const getHmrAllowed = await worker.fetch(
+        new Request('http://localhost/assets/logo.png', {
+          headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': 'vite-hmr' },
+        }),
+        env,
+        mockCtx,
+      )
+      expect(getHmrAllowed.status).toBe(200)
+      expect(filterCalls).toBe(4)
+
+      // Real Vite HMR 101 WebSocket upgrade still succeeds even when assetFilter rejects /
+      const hmrUpgradeResponse = { status: 101, webSocket: { source: 'vite-hmr' } }
+      const hmrEnv = {
+        ASSETS: {
+          fetch: async () => hmrUpgradeResponse,
+        },
+      }
+      const realHmrRes = await worker.fetch(
+        new Request('http://localhost/', {
+          headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': 'vite-hmr' },
+        }),
+        hmrEnv,
+        mockCtx,
+      )
+      expect(realHmrRes).toBe(hmrUpgradeResponse)
+
+      // Cancels unconsumed non-101 Vite HMR response body if assetFilter throws
+      const cancelSpy = vi.fn().mockResolvedValue(undefined)
+      const throwingWorker = createWorker({
+        modules: {},
+        assetFilter: async () => {
+          throw new Error('filter failed')
+        },
+      })
+      const throwingEnv = {
+        ASSETS: {
+          fetch: async () => ({ status: 200, body: { cancel: cancelSpy } }),
+        },
+      }
+      await expect(
+        throwingWorker.fetch(
+          new Request('http://localhost/disallowed', {
+            headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': 'vite-hmr' },
+          }),
+          throwingEnv,
+          mockCtx,
+        ),
+      ).rejects.toThrow('filter failed')
+      expect(cancelSpy).toHaveBeenCalledTimes(1)
+    })
+
+    it('throws TypeError if assetFilter option is not a function', () => {
+      expect(() => createWorker({ modules: {}, assetFilter: 'invalid' })).toThrow(TypeError)
+    })
+  })
 })

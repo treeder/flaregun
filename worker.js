@@ -100,6 +100,15 @@ function isViteHmrWebSocket(request) {
     .some((p) => p === 'vite-hmr' || p === 'vite-ping')
 }
 
+function notFoundResponse() {
+  return new Response('Not Found', {
+    status: 404,
+    headers: {
+      'Content-Type': 'text/plain; charset=utf-8',
+    },
+  })
+}
+
 function notFoundScanResponse() {
   return new Response('Not Found', {
     status: 404,
@@ -119,7 +128,10 @@ async function resolveHandlers(module, method) {
 }
 
 export function createWorker(options = {}) {
-  const { modules, queue: staticQueue, scheduled: staticScheduled } = options
+  const { modules, queue: staticQueue, scheduled: staticScheduled, assetFilter } = options
+  if (assetFilter !== undefined && typeof assetFilter !== 'function') {
+    throw new TypeError('createWorker option "assetFilter" must be a function')
+  }
 
   // Override Response.redirect to return mutable Response objects (fixes workerd immutable header errors)
   Response.redirect = function (url, status = 302) {
@@ -210,16 +222,30 @@ export function createWorker(options = {}) {
     async fetch(request, env, ctx) {
       const url = new URL(request.url)
       const pathname = url.pathname
-      const isWebSocket = request.headers.get('Upgrade')?.toLowerCase() === 'websocket'
+      const method = request.method
+      const requestMethod = (method || 'GET').toUpperCase()
+      const isWebSocket = requestMethod === 'GET' && request.headers.get('Upgrade')?.toLowerCase() === 'websocket'
       if (
         isWebSocket &&
         isViteHmrWebSocket(request) &&
-        env?.ASSETS &&
+        typeof env?.ASSETS?.fetch === 'function' &&
         !isVulnerabilityScanPath(pathname, request.url)
       ) {
-        return await env.ASSETS.fetch(request)
+        const hmrResponse = await env.ASSETS.fetch(request)
+        if (hmrResponse.status === 101 || typeof assetFilter !== 'function') {
+          return hmrResponse
+        }
+        try {
+          if (await assetFilter(request, { pathname, url, env })) {
+            return hmrResponse
+          }
+        } catch (err) {
+          await hmrResponse.body?.cancel?.()
+          throw err
+        }
+        await hmrResponse.body?.cancel?.()
+        return notFoundResponse()
       }
-      const method = request.method
 
       const safeDecode = (str) => {
         try {
@@ -273,7 +299,16 @@ export function createWorker(options = {}) {
       }
 
       if (isWebSocket && !matchedRoute) {
-        return env?.ASSETS ? await env.ASSETS.fetch(request) : new Response('Not Found', { status: 404 })
+        if (typeof env?.ASSETS?.fetch !== 'function') {
+          return notFoundResponse()
+        }
+        if (typeof assetFilter === 'function') {
+          const allowed = await assetFilter(request, { pathname, url, env })
+          if (!allowed) {
+            return notFoundResponse()
+          }
+        }
+        return await env.ASSETS.fetch(request)
       }
 
       const tasks = matchedMiddlewares.map((m) => ({ type: 'middleware', info: m }))
@@ -316,13 +351,34 @@ export function createWorker(options = {}) {
           }
         }
 
-        // Reached the end of the chain, fallback to ASSETS (never forward vulnerability scanner probes)
-        if (isVulnerabilityScanPath(new URL(req.url).pathname, req.url)) {
+        // Reached the end of the chain, fallback to ASSETS (never forward vulnerability scanner probes,
+        // non-GET/HEAD requests, or requests rejected by an opt-in assetFilter)
+        let reqUrl
+        try {
+          reqUrl = new URL(req.url)
+        } catch {
           return notFoundScanResponse()
+        }
+        if (isVulnerabilityScanPath(reqUrl.pathname, req.url)) {
+          return notFoundScanResponse()
+        }
+        const reqMethod = (req.method || 'GET').toUpperCase()
+        const isReqWebSocket = reqMethod === 'GET' && req.headers.get('Upgrade')?.toLowerCase() === 'websocket'
+        if (reqMethod !== 'GET' && reqMethod !== 'HEAD') {
+          return notFoundResponse()
+        }
+        if (typeof environment?.ASSETS?.fetch !== 'function') {
+          return notFoundResponse()
+        }
+        if (typeof assetFilter === 'function') {
+          const allowed = await assetFilter(req, { pathname: reqUrl.pathname, url: reqUrl, env: environment })
+          if (!allowed) {
+            return notFoundResponse()
+          }
         }
         try {
           const fallbackResponse = await environment.ASSETS.fetch(req)
-          if (req.headers.get('Upgrade')?.toLowerCase() === 'websocket' || fallbackResponse.status === 101) {
+          if (isReqWebSocket || fallbackResponse.status === 101) {
             return fallbackResponse
           }
           return new Response(fallbackResponse.body, fallbackResponse)
