@@ -235,8 +235,13 @@ export function createWorker(options = {}) {
         if (hmrResponse.status === 101 || typeof assetFilter !== 'function') {
           return hmrResponse
         }
-        if (await assetFilter(request, { pathname, url, env })) {
-          return hmrResponse
+        try {
+          if (await assetFilter(request, { pathname, url, env })) {
+            return hmrResponse
+          }
+        } catch (err) {
+          await hmrResponse.body?.cancel?.()
+          throw err
         }
         await hmrResponse.body?.cancel?.()
         return notFoundResponse()

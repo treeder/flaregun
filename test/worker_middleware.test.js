@@ -748,6 +748,30 @@ describe('worker middleware and routing', () => {
         mockCtx,
       )
       expect(realHmrRes).toBe(hmrUpgradeResponse)
+
+      // Cancels unconsumed non-101 Vite HMR response body if assetFilter throws
+      const cancelSpy = vi.fn().mockResolvedValue(undefined)
+      const throwingWorker = createWorker({
+        modules: {},
+        assetFilter: async () => {
+          throw new Error('filter failed')
+        },
+      })
+      const throwingEnv = {
+        ASSETS: {
+          fetch: async () => ({ status: 200, body: { cancel: cancelSpy } }),
+        },
+      }
+      await expect(
+        throwingWorker.fetch(
+          new Request('http://localhost/disallowed', {
+            headers: { Upgrade: 'websocket', 'Sec-WebSocket-Protocol': 'vite-hmr' },
+          }),
+          throwingEnv,
+          mockCtx,
+        ),
+      ).rejects.toThrow('filter failed')
+      expect(cancelSpy).toHaveBeenCalledTimes(1)
     })
 
     it('throws TypeError if assetFilter option is not a function', () => {
