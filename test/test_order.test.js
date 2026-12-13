@@ -1,7 +1,10 @@
 import { test, expect } from 'vitest'
-import { c } from './helper.js'
+import { setupTestD1, User } from './helper.js'
+
+const getD1 = setupTestD1()
 
 test('test multiple order clauses', async () => {
+  const d1 = getD1()
   const timestamp = Date.now()
   const usersToCreate = [
     { name: `OrderUser B_${timestamp}`, email: `order_b1_${timestamp}@example.com`, data: { priority: 2 } },
@@ -11,104 +14,77 @@ test('test multiple order clauses', async () => {
   ]
 
   for (const user of usersToCreate) {
-    const r = await c.api.fetch(`/v1/users`, {
-      method: 'POST',
-      body: { user },
-    })
-    expect(r.user).toBeDefined()
+    await d1.insert(User, user)
+    expect(user.id).toBeDefined()
   }
 
   // 1. Test multiple order array: name asc, email desc
-  let r1 = await c.api.fetch(`/v1/users/query`, {
-    method: 'POST',
-    body: {
-      where: [['email', 'LIKE', `order_%_${timestamp}@example.com`]],
-      order: [
-        ['name', 'asc'],
-        ['email', 'desc'],
-      ],
-    },
+  let r1 = await d1.query(User, {
+    where: [['email', 'LIKE', `order_%_${timestamp}@example.com`]],
+    order: [
+      ['name', 'asc'],
+      ['email', 'desc'],
+    ],
   })
-  expect(r1.users).toBeDefined()
-  expect(r1.users.length).toBe(4)
-  expect(r1.users[0].email).toBe(`order_a2_${timestamp}@example.com`)
-  expect(r1.users[1].email).toBe(`order_a1_${timestamp}@example.com`)
-  expect(r1.users[2].email).toBe(`order_b2_${timestamp}@example.com`)
-  expect(r1.users[3].email).toBe(`order_b1_${timestamp}@example.com`)
+  expect(r1.length).toBe(4)
+  expect(r1[0].email).toBe(`order_a2_${timestamp}@example.com`)
+  expect(r1[1].email).toBe(`order_a1_${timestamp}@example.com`)
+  expect(r1[2].email).toBe(`order_b2_${timestamp}@example.com`)
+  expect(r1[3].email).toBe(`order_b1_${timestamp}@example.com`)
 
   // 2. Test single order array (legacy backward compatibility): email desc
-  let r2 = await c.api.fetch(`/v1/users/query`, {
-    method: 'POST',
-    body: {
-      where: [['email', 'LIKE', `order_%_${timestamp}@example.com`]],
-      order: ['email', 'desc'],
-    },
+  let r2 = await d1.query(User, {
+    where: [['email', 'LIKE', `order_%_${timestamp}@example.com`]],
+    order: ['email', 'desc'],
   })
-  expect(r2.users).toBeDefined()
-  expect(r2.users.length).toBe(4)
-  expect(r2.users[0].email).toBe(`order_b2_${timestamp}@example.com`)
-  expect(r2.users[1].email).toBe(`order_b1_${timestamp}@example.com`)
-  expect(r2.users[2].email).toBe(`order_a2_${timestamp}@example.com`)
-  expect(r2.users[3].email).toBe(`order_a1_${timestamp}@example.com`)
+  expect(r2.length).toBe(4)
+  expect(r2[0].email).toBe(`order_b2_${timestamp}@example.com`)
+  expect(r2[1].email).toBe(`order_b1_${timestamp}@example.com`)
+  expect(r2[2].email).toBe(`order_a2_${timestamp}@example.com`)
+  expect(r2[3].email).toBe(`order_a1_${timestamp}@example.com`)
 
   // 3. Test object order: { name: 'asc', email: 'asc' }
-  let r3 = await c.api.fetch(`/v1/users/query`, {
-    method: 'POST',
-    body: {
-      where: [['email', 'LIKE', `order_%_${timestamp}@example.com`]],
-      order: { name: 'asc', email: 'asc' },
-    },
+  let r3 = await d1.query(User, {
+    where: [['email', 'LIKE', `order_%_${timestamp}@example.com`]],
+    order: { name: 'asc', email: 'asc' },
   })
-  expect(r3.users).toBeDefined()
-  expect(r3.users.length).toBe(4)
-  expect(r3.users[0].email).toBe(`order_a1_${timestamp}@example.com`)
-  expect(r3.users[1].email).toBe(`order_a2_${timestamp}@example.com`)
-  expect(r3.users[2].email).toBe(`order_b1_${timestamp}@example.com`)
-  expect(r3.users[3].email).toBe(`order_b2_${timestamp}@example.com`)
+  expect(r3.length).toBe(4)
+  expect(r3[0].email).toBe(`order_a1_${timestamp}@example.com`)
+  expect(r3[1].email).toBe(`order_a2_${timestamp}@example.com`)
+  expect(r3[2].email).toBe(`order_b1_${timestamp}@example.com`)
+  expect(r3[3].email).toBe(`order_b2_${timestamp}@example.com`)
 
   // 4. Test json path ordering with multiple clauses
-  let r4 = await c.api.fetch(`/v1/users/query`, {
-    method: 'POST',
-    body: {
-      where: [['email', 'LIKE', `order_%_${timestamp}@example.com`]],
-      order: [
-        ['data.priority', 'asc'],
-        ['name', 'desc'],
-      ],
-    },
+  let r4 = await d1.query(User, {
+    where: [['email', 'LIKE', `order_%_${timestamp}@example.com`]],
+    order: [
+      ['data.priority', 'asc'],
+      ['name', 'desc'],
+    ],
   })
-  expect(r4.users).toBeDefined()
-  expect(r4.users.length).toBe(4)
-  expect(r4.users[0].email).toBe(`order_b2_${timestamp}@example.com`)
-  expect(r4.users[1].email).toBe(`order_a1_${timestamp}@example.com`)
-  expect(r4.users[2].email).toBe(`order_b1_${timestamp}@example.com`)
-  expect(r4.users[3].email).toBe(`order_a2_${timestamp}@example.com`)
+  expect(r4.length).toBe(4)
+  expect(r4[0].email).toBe(`order_b2_${timestamp}@example.com`)
+  expect(r4[1].email).toBe(`order_a1_${timestamp}@example.com`)
+  expect(r4[2].email).toBe(`order_b1_${timestamp}@example.com`)
+  expect(r4[3].email).toBe(`order_a2_${timestamp}@example.com`)
 
   // 5. Test unary + prefix ordering with table qualifier and without
-  let r5 = await c.api.fetch(`/v1/users/query`, {
-    method: 'POST',
-    body: {
-      where: [['email', 'LIKE', `order_%_${timestamp}@example.com`]],
-      order: ['+users.name', 'asc'],
-    },
+  let r5 = await d1.query(User, {
+    where: [['email', 'LIKE', `order_%_${timestamp}@example.com`]],
+    order: ['+users.name', 'asc'],
   })
-  expect(r5.users).toBeDefined()
-  expect(r5.users.length).toBe(4)
-  expect(r5.users[0].email).toBe(`order_a1_${timestamp}@example.com`)
-  expect(r5.users[1].email).toBe(`order_a2_${timestamp}@example.com`)
+  expect(r5.length).toBe(4)
+  expect(r5[0].email).toBe(`order_a1_${timestamp}@example.com`)
+  expect(r5[1].email).toBe(`order_a2_${timestamp}@example.com`)
 
   // 6. Test expression with parentheses
-  let r6 = await c.api.fetch(`/v1/users/query`, {
-    method: 'POST',
-    body: {
-      where: [['email', 'LIKE', `order_%_${timestamp}@example.com`]],
-      order: ['(+users.name)', 'asc'],
-    },
+  let r6 = await d1.query(User, {
+    where: [['email', 'LIKE', `order_%_${timestamp}@example.com`]],
+    order: ['(+users.name)', 'asc'],
   })
-  expect(r6.users).toBeDefined()
-  expect(r6.users.length).toBe(4)
-  expect(r6.users[0].email).toBe(`order_a1_${timestamp}@example.com`)
-  expect(r6.users[1].email).toBe(`order_a2_${timestamp}@example.com`)
+  expect(r6.length).toBe(4)
+  expect(r6[0].email).toBe(`order_a1_${timestamp}@example.com`)
+  expect(r6[1].email).toBe(`order_a2_${timestamp}@example.com`)
 })
 
 test('test processCol with unary operators', async () => {

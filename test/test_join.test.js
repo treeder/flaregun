@@ -1,35 +1,35 @@
 import { test, expect } from 'vitest'
-import { c } from './helper.js'
+import { setupTestD1, User, Post } from './helper.js'
+
+const getD1 = setupTestD1()
 
 test('testJoin', async () => {
+  const d1 = getD1()
   let user = {
     name: 'Join User',
     email: 'join@example.com',
   }
-  let r = await c.api.fetch(`/v1/users`, {
-    method: 'POST',
-    body: { user },
-  })
-  expect(r.user).toBeDefined()
-  let userId = r.user.id
+  await d1.insert(User, user)
+  expect(user.id).toBeDefined()
 
   let post = {
-    userId: userId,
+    userId: user.id,
     title: 'Join Post',
-    content: 'This is a post for testing joins'
+    content: 'This is a post for testing joins',
   }
-  let r2 = await c.api.fetch(`/v1/posts`, {
-    method: 'POST',
-    body: { post }
-  })
-  expect(r2.post).toBeDefined()
+  await d1.insert(Post, post)
+  expect(post.id).toBeDefined()
 
-  // Test join
-  let r3 = await c.api.fetch(`/v1/posts/with_users`)
-  console.log('Join Result:', r3)
-  expect(r3.users).toBeDefined()
-  
-  let joinedUser = r3.users.find(u => u.user.id === userId)
+  let joined = await d1.query(Post, {
+    join: {
+      type: 'INNER',
+      table: User,
+      on: ['userId', '=', 'id'],
+    },
+  })
+  expect(joined).toBeDefined()
+
+  let joinedUser = joined.find((u) => u.user.id === user.id)
   expect(joinedUser).toBeDefined()
   expect(joinedUser.user.name).toBe('Join User')
   expect(joinedUser.post.title).toBe('Join Post')

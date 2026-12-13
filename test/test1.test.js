@@ -1,24 +1,23 @@
 import { test, expect } from 'vitest'
-import { c } from './helper.js'
+import { setupTestD1, User } from './helper.js'
+
+const getD1 = setupTestD1()
 
 test('test1', async () => {
+  const d1 = getD1()
   let user = {
     name: 'John Wick',
     email: 'john@wick.com',
   }
-  let r = await c.api.fetch(`/v1/users`, {
-    method: 'POST',
-    body: { user },
-  })
-  console.log('r:', r)
-  expect(r.user).toBeDefined()
-  expect(r.user.name).toBe(user.name)
-  r = await c.api.fetch(`/v1/users/${r.user.id}`)
-  console.log('r2:', r)
-  expect(r.user).toBeDefined()
-  expect(r.user.name).toBe(user.name)
+  await d1.insert(User, user)
+  expect(user.id).toBeDefined()
+  expect(user.name).toBe('John Wick')
 
-  let allRes = await c.api.fetch(`/v1/users`)
-  expect(Array.isArray(allRes.users)).toBe(true)
-  expect(allRes.users.some((u) => u.id === r.user.id)).toBe(true)
+  let fetched = await d1.get(User, user.id)
+  expect(fetched).toBeDefined()
+  expect(fetched.name).toBe(user.name)
+
+  let users = await d1.all(User)
+  expect(Array.isArray(users)).toBe(true)
+  expect(users.some((u) => u.id === fetched.id)).toBe(true)
 })

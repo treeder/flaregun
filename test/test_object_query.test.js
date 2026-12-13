@@ -1,75 +1,49 @@
 import { test, expect } from 'vitest'
-import { c } from './helper.js'
+import { setupTestD1, User } from './helper.js'
+
+const getD1 = setupTestD1()
 
 test('testObjectQuery', async () => {
-  // Create a user with nested data
+  const d1 = getD1()
   let user1 = {
     name: 'Object Query User 1',
     email: 'objquery1@example.com',
     data: {
       migratedToUserId: null,
-      someValue: 'abc'
-    }
+      someValue: 'abc',
+    },
   }
-  let r1 = await c.api.fetch(`/v1/users`, {
-    method: 'POST',
-    body: { user: user1 },
-  })
-  expect(r1.user).toBeDefined()
+  await d1.insert(User, user1)
+  expect(user1.id).toBeDefined()
 
   let user2 = {
     name: 'Object Query User 2',
     email: 'objquery2@example.com',
     data: {
       migratedToUserId: 'user123',
-      someValue: 'def'
-    }
+      someValue: 'def',
+    },
   }
-  let r2 = await c.api.fetch(`/v1/users`, {
-    method: 'POST',
-    body: { user: user2 },
-  })
-  expect(r2.user).toBeDefined()
+  await d1.insert(User, user2)
+  expect(user2.id).toBeDefined()
 
   // Test object query with dot notation and null
-  let q1 = {
-    where: { 'data.migratedToUserId': null }
-  }
-
-  try {
-    let res1 = await c.api.fetch(`/v1/users/query`, {
-      method: 'POST',
-      body: q1
-    })
-
-    expect(res1.users).toBeDefined()
-    expect(res1.users.find(u => u.id === r1.user.id)).toBeDefined()
-    expect(res1.users.find(u => u.id === r2.user.id)).toBeUndefined()
-    console.log("Test passed (unexpectedly?)")
-  } catch (e) {
-    console.log("Test failed as expected or with error:", e)
-    throw e
-  }
+  let res1 = await d1.query(User, {
+    where: { 'data.migratedToUserId': null },
+  })
+  expect(res1.find((u) => u.id === user1.id)).toBeDefined()
+  expect(res1.find((u) => u.id === user2.id)).toBeUndefined()
 
   // Test object query with dot notation and value
-  let q2 = {
-    where: { 'data.someValue': 'abc' }
-  }
-  let res2 = await c.api.fetch(`/v1/users/query`, {
-    method: 'POST',
-    body: q2
+  let res2 = await d1.query(User, {
+    where: { 'data.someValue': 'abc' },
   })
-  expect(res2.users).toBeDefined()
-  expect(res2.users.find(u => u.id === r1.user.id)).toBeDefined()
-  expect(res2.users.find(u => u.id === r2.user.id)).toBeUndefined()
+  expect(res2.find((u) => u.id === user1.id)).toBeDefined()
+  expect(res2.find((u) => u.id === user2.id)).toBeUndefined()
 
   // Test object query with Date object
-  let q3 = {
-    where: { createdAt: new Date(r1.user.createdAt) }
-  }
-  let res3 = await c.api.fetch(`/v1/users/query`, {
-    method: 'POST',
-    body: q3
+  let res3 = await d1.query(User, {
+    where: { createdAt: new Date(user1.createdAt) },
   })
-  expect(res3.users).toBeDefined()
+  expect(res3.find((u) => u.id === user1.id)).toBeDefined()
 })

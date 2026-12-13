@@ -1,41 +1,40 @@
 import { test, expect } from 'vitest'
-import { c } from './helper.js'
+import { setupTestD1, User } from './helper.js'
+
+const getD1 = setupTestD1()
 
 test('testLeftJoinNull', async () => {
-  // 1. Create a User
+  const d1 = getD1()
   let user = {
     name: 'Left Join User ' + Date.now(),
-    email: 'leftjoin' + Date.now() + '@example.com'
+    email: 'leftjoin' + Date.now() + '@example.com',
   }
-  let r = await c.api.fetch('/v1/users', { method: 'POST', body: { user } })
-  expect(r.user.id).toBeDefined()
-  let userId = r.user.id
+  await d1.insert(User, user)
+  expect(user.id).toBeDefined()
 
   let queryPayload = {
-    where: { id: userId },
+    where: { id: user.id },
     join: {
       type: 'LEFT',
       table: {
         name: 'post', // will become 'posts'
         properties: {
-            id: {},
-            userId: {},
-            title: {},
-            content: {},
-            createdAt: {},
-            updatedAt: {}
-        }
+          id: {},
+          userId: {},
+          title: {},
+          content: {},
+          createdAt: {},
+          updatedAt: {},
+        },
       },
-      on: ['users.id', '=', 'posts.userId']
-    }
+      on: ['users.id', '=', 'posts.userId'],
+    },
   }
 
-  let queryRes = await c.api.fetch('/v1/users/query', { method: 'POST', body: queryPayload })
-  expect(queryRes.users).toBeDefined()
-  expect(queryRes.users.length).toBe(1)
+  let users = await d1.query(User, queryPayload)
+  expect(users).toBeDefined()
+  expect(users.length).toBe(1)
 
-  let resultUser = queryRes.users[0]
-  console.log('Left Join Result:', resultUser)
-
+  let resultUser = users[0]
   expect(resultUser.post).toBeNull()
 })
