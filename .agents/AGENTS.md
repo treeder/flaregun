@@ -7,11 +7,13 @@ Guidelines and instructions for using the `flaregun` library on Cloudflare.
 The `D1` class wraps the native Cloudflare D1 Database binding to add advanced object mapping, query builders, and automated field formatting.
 
 ### Instantiation
+
 - Instantiate with `new D1(env.D1, options)` or retrieve from context if pre-initialized (e.g. `c.data.d1`).
 - Retry options: `retries` (default `3`, pass `{ retries: 0 }` to disable), `baseDelayMs` (default `15`), `maxDelayMs` (default `1000`), `maxElapsedMs` (default `0` / unlimited), `shouldRetry`, and `debug`.
 - You can enable debugging by setting `d1.debug = true` or passing `{ debug: true }`.
 
 ### Models and Table Names
+
 - Always pass the model class (using the `models` npm library) rather than a string table name for database operations (`get`, `insert`, `update`, `delete`, `all`, `first`, `count`, and joins). String table names are supported only as a fallback when no model class exists.
   ```js
   import { User } from './models/User.js'
@@ -23,6 +25,7 @@ The `D1` class wraps the native Cloudflare D1 Database binding to add advanced o
 - Prefer `camelCase` for values stored in the database (e.g., `product.type = 'teddyBears'` instead of `'teddy_bears'` or `'teddy-bears'`).
 
 ### Schema Design & the `data` JSON Column
+
 - Include a `data: { type: Object }` JSON column on models and **prefer storing miscellaneous, optional, or primarily display-oriented fields inside `data`** instead of adding top-level table columns.
 - **Keep top-level columns for fields that matter to the relational schema**: primary keys (`id`), foreign keys (`userId`, `orgId`), timestamps (`createdAt`, `updatedAt`), fields with indexes or unique constraints (`email`, `status`, `slug`), join keys, or fields frequently used in SQL filtering, sorting, or aggregation.
 - **Put display/metadata fields in `data`**: UI labels, descriptions, avatars/thumbnails, settings, preferences, tags, feature flags, notes, or evolving domain attributes that are mostly rendered rather than indexed.
@@ -42,6 +45,7 @@ The `D1` class wraps the native Cloudflare D1 Database binding to add advanced o
   ```
 
 ### Database Operations
+
 - **Get**: `await d1.get(User, id, q = {})` retrieves a single record by ID.
 - **Delete**: `await d1.delete(User, id)` deletes a record by ID.
 - **Insert**: `await d1.insert(User, obj)` inserts a new record.
@@ -62,7 +66,9 @@ The `D1` class wraps the native Cloudflare D1 Database binding to add advanced o
 - **All**: `await d1.all(User, q = {})` (or `d1.query(User, q = {})`) retrieves all matching records.
 
 ### Advanced Querying (`d1.all(User, q)` / `d1.query(User, q)`)
+
 The `all` / `query` methods accept a query options object `q` with the following parameters:
+
 - `where`: Filters the query.
   - **Equality Object**: `{ email: 'user@example.com', status: 'active' }` (creates `WHERE email = ? AND status = ?`).
   - **Operator Array**: `[['createdAt', '>', date], ['orgId', '=', orgId]]`.
@@ -161,6 +167,12 @@ Triggers scheduled functions at custom intervals using a single Cloudflare minut
 
 `createWorker` builds a Cloudflare Worker router supporting Pages Functions-style routing (`functions/`), middleware, `queue`, and `scheduled` handlers.
 
+- **Safe `ASSETS` Fallback**:
+  - Unmatched vulnerability scanner probes are blocked with `404` before running middleware or `ASSETS.fetch`.
+  - Non-`GET`/`HEAD` (non-WebSocket) requests that fall through to static assets return `404` without invoking `env.ASSETS.fetch`.
+  - Missing `env.ASSETS` bindings return a clean `404` instead of throwing.
+  - Pass an optional `assetFilter(request, { pathname, url, env })` callback to `createWorker({ modules, assetFilter })` to restrict which `GET`/`HEAD` requests may fall through to `env.ASSETS.fetch` (returning falsy yields `404`).
+
 - **Context Properties (`c`)**:
   - `c.request`: Incoming `Request` (in `fetch` handlers).
   - `c.env`: Cloudflare Worker environment bindings (`env`).
@@ -170,4 +182,3 @@ Triggers scheduled functions at custom intervals using a single Cloudflare minut
   - `c.data`: Per-request shared state object populated by middleware.
   - `c.waitUntil(promise)`: Schedules background work on `ctx`.
   - `c.passThroughOnException()`: Tells Cloudflare to pass unhandled exceptions through to the origin (fetch handlers only).
-

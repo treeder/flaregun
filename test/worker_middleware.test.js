@@ -479,4 +479,108 @@ describe('worker middleware and routing', () => {
       expect(assetsCalls).toBe(0)
     })
   })
+
+  describe('safe ASSETS fallback', () => {
+    it('rejects non-GET/HEAD unmatched requests with 404 without calling ASSETS.fetch', async () => {
+      let assetsCalls = 0
+      const worker = createWorker({
+        modules: {
+          './functions/_middleware.js': async () => ({
+            onRequest: async (c) => c.next(),
+          }),
+          './functions/get-only.js': async () => ({
+            onRequestGet: async () => new Response('ok'),
+          }),
+        },
+      })
+      const env = {
+        ASSETS: {
+          fetch: async () => {
+            assetsCalls++
+            return new Response('asset', { status: 200 })
+          },
+        },
+      }
+
+      for (const method of ['POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']) {
+        const res = await worker.fetch(new Request('http://localhost/unmatched', { method }), env, mockCtx)
+        expect(res.status, `Expected 404 for ${method} /unmatched`).toBe(404)
+        expect(await res.text()).toBe('Not Found')
+      }
+
+      // Also verify method mismatch on a GET-only route does not fall through to ASSETS.fetch
+      const postGetOnly = await worker.fetch(new Request('http://localhost/get-only', { method: 'POST' }), env, mockCtx)
+      expect(postGetOnly.status).toBe(404)
+      expect(assetsCalls).toBe(0)
+
+      // GET and HEAD still reach ASSETS.fetch for unmatched static paths
+      const getRes = await worker.fetch(new Request('http://localhost/app.js', { method: 'GET' }), env, mockCtx)
+      expect(getRes.status).toBe(200)
+      const headRes = await worker.fetch(new Request('http://localhost/app.js', { method: 'HEAD' }), env, mockCtx)
+      expect(headRes.status).toBe(200)
+      expect(assetsCalls).toBe(2)
+    })
+
+    it('returns a clean 404 without throwing when env.ASSETS is missing', async () => {
+      const worker = createWorker({ modules: {} })
+
+      const resEmptyEnv = await worker.fetch(new Request('http://localhost/missing.png'), {}, mockCtx)
+      expect(resEmptyEnv.status).toBe(404)
+      expect(await resEmptyEnv.text()).toBe('Not Found')
+
+      const resUndefinedEnv = await worker.fetch(new Request('http://localhost/missing.png'), undefined, mockCtx)
+      expect(resUndefinedEnv.status).toBe(404)
+      expect(await resUndefinedEnv.text()).toBe('Not Found')
+    })
+
+    it('supports opt-in assetFilter callback (sync and async) for static ASSETS fallback', async () => {
+      let assetsCalls = 0
+      const seenContexts = []
+      const worker = createWorker({
+        modules: {
+          './functions/api/ping.js': async () => ({
+            onRequestGet: async () => new Response('pong'),
+          }),
+        },
+        assetFilter: async (req, { pathname, url, env }) => {
+          seenContexts.push({ method: req.method, pathname, origin: url.origin, hasAssets: Boolean(env?.ASSETS) })
+          return pathname.startsWith('/assets/')
+        },
+      })
+      const env = {
+        ASSETS: {
+          fetch: async () => {
+            assetsCalls++
+            return new Response('static-ok', { status: 200 })
+          },
+        },
+      }
+
+      // Matched function route bypasses assetFilter completely
+      const apiRes = await worker.fetch(new Request('http://localhost/api/ping'), env, mockCtx)
+      expect(apiRes.status).toBe(200)
+      expect(await apiRes.text()).toBe('pong')
+      expect(seenContexts).toHaveLength(0)
+
+      // Disallowed path returns 404 without calling ASSETS.fetch
+      const blockedRes = await worker.fetch(new Request('http://localhost/random-page'), env, mockCtx)
+      expect(blockedRes.status).toBe(404)
+      expect(await blockedRes.text()).toBe('Not Found')
+      expect(assetsCalls).toBe(0)
+
+      // Allowed path reaches ASSETS.fetch
+      const allowedRes = await worker.fetch(new Request('http://localhost/assets/logo.png'), env, mockCtx)
+      expect(allowedRes.status).toBe(200)
+      expect(await allowedRes.text()).toBe('static-ok')
+      expect(assetsCalls).toBe(1)
+      expect(seenContexts).toEqual([
+        { method: 'GET', pathname: '/random-page', origin: 'http://localhost', hasAssets: true },
+        { method: 'GET', pathname: '/assets/logo.png', origin: 'http://localhost', hasAssets: true },
+      ])
+    })
+
+    it('throws TypeError if assetFilter option is not a function', () => {
+      expect(() => createWorker({ modules: {}, assetFilter: 'invalid' })).toThrow(TypeError)
+    })
+  })
 })
