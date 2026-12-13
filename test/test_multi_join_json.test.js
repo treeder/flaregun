@@ -1,6 +1,8 @@
 import { test, expect } from 'vitest'
 import { D1, toCamelCase, singular, pluralize } from '../d1.js'
-import { c } from './helper.js'
+import { setupTestD1, User, Post } from './helper.js'
+
+const getD1 = setupTestD1()
 
 test('D1.parseResults handles multi-table joins and parses nested model and JSON properties', () => {
   const d1 = new D1({})
@@ -228,6 +230,7 @@ test('D1.parseResults handles custom aliases in joins', () => {
 })
 
 test('End-to-end: multi-table join parses nested JSON fields from SQLite', async () => {
+  const d1 = getD1()
   const timestamp = Date.now()
 
   // 1. Create a User with JSON data
@@ -236,12 +239,9 @@ test('End-to-end: multi-table join parses nested JSON fields from SQLite', async
     email: `multijoin_${timestamp}@example.com`,
     data: { role: 'creator', tier: 3, preferences: { newsletter: true } },
   }
-  const userRes = await c.api.fetch(`/v1/users`, {
-    method: 'POST',
-    body: { user: userPayload },
-  })
-  expect(userRes.user).toBeDefined()
-  const userId = userRes.user.id
+  await d1.insert(User, userPayload)
+  expect(userPayload.id).toBeDefined()
+  const userId = userPayload.id
 
   // 2. Create a Post with JSON data
   const postPayload = {
@@ -250,18 +250,21 @@ test('End-to-end: multi-table join parses nested JSON fields from SQLite', async
     content: 'Testing join JSON parsing end to end',
     data: { views: 42, tags: ['javascript', 'd1', 'cloudflare'] },
   }
-  const postRes = await c.api.fetch(`/v1/posts`, {
-    method: 'POST',
-    body: { post: postPayload },
+  await d1.insert(Post, postPayload)
+  expect(postPayload.id).toBeDefined()
+  const postId = postPayload.id
+
+  // 3. Query posts joined with users
+  const joined = await d1.query(Post, {
+    join: {
+      type: 'INNER',
+      table: User,
+      on: ['userId', '=', 'id'],
+    },
   })
-  expect(postRes.post).toBeDefined()
-  const postId = postRes.post.id
+  expect(joined).toBeDefined()
 
-  // 3. Query via /v1/posts/with_users
-  const r = await c.api.fetch(`/v1/posts/with_users`)
-  expect(r.users).toBeDefined()
-
-  const match = r.users.find((item) => item.post?.id === postId)
+  const match = joined.find((item) => item.post?.id === postId)
   expect(match).toBeDefined()
 
   // Verify Post JSON data is parsed as an Object

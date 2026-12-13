@@ -1,18 +1,12 @@
 {
   "name": "flaregun",
   "type": "module",
-  "version": "8.0.5",
+  "version": "9.0.0",
   "description": "JavaScript utils for Cloudflare Workers.",
   "main": "index.js",
   "scripts": {
-    "start": "npm install && cf dev",
-    "build": "npx -y treeder/flaregun build",
-    "run": "cf dev",
     "test:run": "vitest run",
-    "test": "vitest run",
-    "setup": "npx -y treeder/flaregun setup",
-    "deploy": "cf deploy",
-    "preview": "cf previews deploy"
+    "test": "vitest run"
   },
   "bin": "./bin/flaregun.js",
   "files": [
@@ -42,18 +36,15 @@
   "dependencies": {
     "api": "github:treeder/api#semver:^1",
     "dotenv": "^18.0.10",
-    "esbuild": "^0.28.2",
     "jsonc-parse": "^2.1.1",
     "models": "github:treeder/models#semver:^1",
     "nanoid": "^6.0.2"
   },
   "devDependencies": {
-    "cf": "^1.0.0-rc.8",
     "migrations": "github:treeder/migrations#semver:^3",
-    "once": "github:treeder/once#semver:^1",
+    "miniflare": "^5.20261208.1",
     "prettier": "^3.10.2",
-    "vitest": "^5.1.2",
-    "wrangler": "^4.171.1"
+    "vitest": "^5.1.2"
   },
   "prettier": {
     "tabWidth": 2,

@@ -1,8 +1,10 @@
 import { test, expect } from 'vitest'
-import { c } from './helper.js'
+import { setupTestD1, User } from './helper.js'
+
+const getD1 = setupTestD1()
 
 test('testOr', async () => {
-  // Create three users
+  const d1 = getD1()
   const usersToCreate = [
     { name: 'Or User 1', email: 'or1@example.com' },
     { name: 'Or User 2', email: 'or2@example.com' },
@@ -11,32 +13,18 @@ test('testOr', async () => {
 
   const userIds = await Promise.all(
     usersToCreate.map(async (user) => {
-      const r = await c.api.fetch(`/v1/users`, {
-        method: 'POST',
-        body: { user },
-      })
-      expect(r.user).toBeDefined()
-      return r.user.id
+      await d1.insert(User, user)
+      expect(user.id).toBeDefined()
+      return user.id
     }),
   )
   const [id1, id2, id3] = userIds
 
-  // Query with OR
-  let q = {
+  let users = await d1.query(User, {
     where: [[['name', '=', 'Or User 1'], 'OR', ['name', '=', 'Or User 2']]],
-  }
-
-  let r = await c.api.fetch(`/v1/users/query`, {
-    method: 'POST',
-    body: q,
   })
-  expect(r.users).toBeDefined()
-  
-  let found1 = r.users.find((u) => u.id === id1)
-  let found2 = r.users.find((u) => u.id === id2)
-  let found3 = r.users.find((u) => u.id === id3)
 
-  expect(found1).toBeDefined()
-  expect(found2).toBeDefined()
-  expect(found3).toBeUndefined()
+  expect(users.find((u) => u.id === id1)).toBeDefined()
+  expect(users.find((u) => u.id === id2)).toBeDefined()
+  expect(users.find((u) => u.id === id3)).toBeUndefined()
 })
