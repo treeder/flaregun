@@ -11,6 +11,10 @@ switch (command) {
     await setup(args)
     break
   default:
-    console.log(command ? `Unknown command: ${command}` : 'No command specified. Available commands: setup')
+    console.error(
+      command
+        ? `Unknown command: ${command}. Available commands: setup`
+        : 'No command specified. Available commands: setup',
+    )
     process.exitCode = 1
 }
