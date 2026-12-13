@@ -169,7 +169,7 @@ Triggers scheduled functions at custom intervals using a single Cloudflare minut
 
 - **Safe `ASSETS` Fallback**:
   - Unmatched vulnerability scanner probes are blocked with `404` before running middleware or `ASSETS.fetch`.
-  - Non-`GET`/`HEAD` (non-WebSocket) requests that fall through to static assets return `404` without invoking `env.ASSETS.fetch`.
+  - Non-`GET`/`HEAD` requests that fall through to static assets return `404` without invoking `env.ASSETS.fetch`.
   - Missing `env.ASSETS` bindings return a clean `404` instead of throwing.
   - Pass an optional `assetFilter(request, { pathname, url, env })` callback to `createWorker({ modules, assetFilter })` to restrict which `GET`/`HEAD` requests may fall through to `env.ASSETS.fetch` (returning falsy yields `404`).
 
