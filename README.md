@@ -356,12 +356,11 @@ If you're using file based routing, you can add our middleware.
 Add this to your root `_middleware.js`:
 
 ```js
-import { timer } from 'flaregun/middleware/timer.js'
 import { cors } from 'flaregun/middleware/cors.js'
 
 export async function wrap(c) {
   // your own things can go here
 }
 
-export const onRequest = [timer, cors, wrap]
+export const onRequest = [cors, wrap]
 ```
